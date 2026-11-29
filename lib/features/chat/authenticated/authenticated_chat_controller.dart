@@ -35,6 +35,7 @@ final class AuthenticatedChatController extends ChangeNotifier
   bool busy = false;
   bool _closed = false;
   bool _signingOut = false;
+  bool _foreground = true;
   Future<void>? _closing;
   int _epoch = 0;
 
@@ -216,6 +217,9 @@ final class AuthenticatedChatController extends ChangeNotifier
         grant: grant,
         api: apiFactory(current),
         isCurrentSession: () => _current(current, admittedEpoch),
+        onAuthorityChanged: () {
+          unawaited(refresh());
+        },
       );
       if (!_current(current, admittedEpoch)) {
         if (_closed) {
@@ -226,6 +230,7 @@ final class AuthenticatedChatController extends ChangeNotifier
         return;
       }
       resources = opened;
+      opened.setForeground(_foreground);
       organization = selected;
       await store.selectOrganization(current, selected.id);
       _notify();
@@ -277,8 +282,15 @@ final class AuthenticatedChatController extends ChangeNotifier
   });
 
   void setForeground(bool foreground) {
-    resources?.setForeground(foreground);
-    if (foreground) unawaited(refresh());
+    _foreground = foreground;
+    if (!foreground) resources?.setForeground(false);
+    if (foreground) {
+      unawaited(
+        refresh().then((_) {
+          if (_foreground && !_closed) resources?.setForeground(true);
+        }),
+      );
+    }
   }
 
   Future<void> closePreservingData() => _closing ??= _closePreservingData();

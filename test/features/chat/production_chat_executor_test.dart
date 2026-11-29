@@ -108,6 +108,34 @@ void main() {
   );
 
   test(
+    'authority rotation pauses before dispatch and preserves an old checkpoint',
+    () async {
+      api.lookupFailure = const ProductionChatFailure(
+        'production_authority_changed',
+      );
+      await worker().wake();
+      expect(api.sends, 0);
+      expect(
+        (await db.outboxDao.getAll()).single.lastErrorCode,
+        'production_authority_changed',
+      );
+      await (db.update(
+        db.outboxCommands,
+      )..where((row) => row.id.equals(requestId))).write(
+        OutboxCommandsCompanion(
+          lastErrorCode: const Value('production_dispatch_started'),
+          nextAttemptAt: Value(now),
+        ),
+      );
+      await worker().wake();
+      final row = (await db.outboxDao.getAll()).single;
+      expect(row.id, requestId);
+      expect(row.lastErrorCode, 'production_outcome_unknown');
+      expect(api.sends, 0);
+    },
+  );
+
+  test(
     'lookup then one send stores original user and stable assistant identity',
     () async {
       await worker().wake();

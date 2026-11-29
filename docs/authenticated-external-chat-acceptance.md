@@ -35,6 +35,14 @@ does not create a model turn. A periodic wake avoids feeding claim/finish
 database updates back into another claim. Foreground return revalidates auth
 and authority; a disconnected transport is probed without sending a new turn.
 
+The authenticated composition pins the canonical `v1.<sha256>` authority
+revision from the authority RPC. It must match the server's authenticated
+`connection.ready` revision before any lookup/send frame is written. A missing
+or changed revision fails closed, pauses the worker and revalidates the grant;
+pending requests are never replayed into a new grant generation. Foreground
+return revalidates authority before waking an old worker, including a login
+that finished while the app was in the background.
+
 ## Acceptance gates
 
 - Offline tests: strict config/grant decoding; RPC timeout UUID reuse; restart

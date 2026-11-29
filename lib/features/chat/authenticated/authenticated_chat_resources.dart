@@ -26,6 +26,7 @@ final class AuthenticatedChatResources {
     required this.directory,
     required this.api,
     required this.isCurrentSession,
+    required this.onAuthorityChanged,
   }) {
     repository = MessageRepositoryImpl(database: database, session: session);
     composer = ComposerController(
@@ -51,6 +52,7 @@ final class AuthenticatedChatResources {
     required VerifiedChatGrant grant,
     required ProductionChatApi api,
     required bool Function() isCurrentSession,
+    void Function()? onAuthorityChanged,
   }) async {
     await directory.create(recursive: true);
     final db = AppDatabase(
@@ -79,6 +81,7 @@ final class AuthenticatedChatResources {
         directory: directory,
         api: api,
         isCurrentSession: isCurrentSession,
+        onAuthorityChanged: onAuthorityChanged ?? () {},
       );
     } on Object {
       await db.close();
@@ -92,6 +95,7 @@ final class AuthenticatedChatResources {
   final Directory directory;
   final ProductionChatApi api;
   final bool Function() isCurrentSession;
+  final void Function() onAuthorityChanged;
   late final MessageRepositoryImpl repository;
   late final ComposerController composer;
   late final ChatConnectionController connection;
@@ -102,6 +106,7 @@ final class AuthenticatedChatResources {
   Future<void>? _close;
   bool _valid = true;
   bool _foreground = true;
+  bool _reportedAuthorityChange = false;
   bool get usable => _valid && isCurrentSession();
   DateTime _clock() => DateTime.now().toUtc();
 
@@ -121,6 +126,8 @@ final class AuthenticatedChatResources {
       ),
       (result) {
         if (!usable || !_foreground) return;
+        if (result.errorCode == 'production_authority_changed')
+          _authorityChanged();
         final available =
             result.disposition == ExecutionDisposition.completed ||
             (result.disposition == ExecutionDisposition.deferred &&
@@ -163,18 +170,23 @@ final class AuthenticatedChatResources {
       // Lookup creates no turn and never requests a model response.
       await api.lookup(grant.scope, const Uuid().v4());
       if (!usable || !_foreground) return;
+      _reportedAuthorityChange = false;
       _worker.resumeAfterAuthentication();
       connection.update(
         phase: ChatConnectionPhase.connected,
         rpcAvailable: true,
       );
       await wake();
-    } on Object {
+    } on Object catch (error) {
       if (usable && _foreground) {
         connection.update(
           phase: ChatConnectionPhase.disconnected,
           rpcAvailable: false,
         );
+        if (error is ProductionChatFailure &&
+            error.code == 'production_authority_changed') {
+          _authorityChanged();
+        }
       }
     }
   }
@@ -184,6 +196,12 @@ final class AuthenticatedChatResources {
     return _activeWake ??= _worker.wake().whenComplete(
       () => _activeWake = null,
     );
+  }
+
+  void _authorityChanged() {
+    if (_reportedAuthorityChange) return;
+    _reportedAuthorityChange = true;
+    onAuthorityChanged();
   }
 
   void setForeground(bool value) {

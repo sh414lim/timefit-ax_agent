@@ -120,10 +120,22 @@ final class VerifiedChatGrant {
     }
     final keys = fields.toList()..sort();
     final canonical = {for (final key in keys) key: value[key]};
+    const authorityFields = {
+      'subject',
+      'tenantId',
+      'conversationId',
+      'membershipGrantId',
+      'membershipRevision',
+      'conversationGrantId',
+      'conversationRevision',
+    };
+    final authorityKeys = authorityFields.toList()..sort();
+    final authority = {for (final key in authorityKeys) key: value[key]};
     return VerifiedChatGrant._(
       ProductionChatScope(
         tenantId: organizationId,
         conversationId: conversationId,
+        authorityRevision: 'v1.${chatNamespaceDigest(jsonEncode(authority))}',
       ),
       chatNamespaceDigest(jsonEncode(canonical)),
     );

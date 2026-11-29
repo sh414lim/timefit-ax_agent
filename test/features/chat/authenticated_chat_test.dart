@@ -84,12 +84,17 @@ class Backend implements AuthenticatedChatBackend {
 class Api implements ProductionChatApi {
   final turns = <String, ProductionChatTurn>{};
   int sends = 0;
+  int lookups = 0;
   bool loseReceipt = false;
   @override
   Future<ProductionChatTurn?> lookup(
     ProductionChatScope scope,
     String requestId,
-  ) async => turns[requestId];
+  ) async {
+    lookups++;
+    return turns[requestId];
+  }
+
   @override
   Future<ProductionChatTurn> send(
     ProductionChatScope scope,
@@ -154,6 +159,10 @@ void main() {
           );
       final first = decode(grantValue());
       expect(
+        first.scope.authorityRevision,
+        'v1.9ebf1713810fb759bb0c17ca59f1dcb887c4d118d1f1521d3fd62ae4077e42e5',
+      );
+      expect(
         first.fence,
         decode(Map.fromEntries(grantValue().entries.toList().reversed)).fence,
       );
@@ -213,6 +222,27 @@ void main() {
       expect(controller.state, LocalChatSessionState.active);
       expect(api.sends, 0);
     });
+
+    test(
+      'background admission waits for foreground authority revalidation',
+      () async {
+        final controller = create();
+        controller.setForeground(false);
+        await controller.refresh();
+        expect(api.lookups, 0);
+        final old = controller.resources!;
+        backend.revision = 2;
+        controller.setForeground(true);
+        await controller.refresh();
+        expect(old.usable, isFalse);
+        expect(
+          controller.resources!.grant.scope.authorityRevision,
+          isNot(old.grant.scope.authorityRevision),
+        );
+        expect(api.lookups, greaterThan(0));
+        expect(api.sends, 0);
+      },
+    );
 
     test(
       'reply survives normal close and disk reopen without another dispatch',
