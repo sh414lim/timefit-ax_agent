@@ -1,0 +1,294 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../application/chat_session_coordinator.dart';
+import '../infrastructure/production_chat_transport.dart';
+import '../presentation/chat_session_gate.dart';
+import 'authenticated_chat_backend.dart';
+import 'authenticated_chat_resources.dart';
+import 'authenticated_chat_store.dart';
+
+typedef AuthenticatedChatApiFactory =
+    ProductionChatApi Function(ChatAuthIdentity identity);
+
+/// Auth events fence synchronously; cleanup and admission are serialized.
+/// A normal app close preserves data. Explicit logout drains and purges it.
+final class AuthenticatedChatController extends ChangeNotifier
+    implements ChatSessionGateCoordinator {
+  AuthenticatedChatController({
+    required this.backend,
+    required this.store,
+    required this.apiFactory,
+  });
+  final AuthenticatedChatBackend backend;
+  final AuthenticatedChatStore store;
+  final AuthenticatedChatApiFactory apiFactory;
+  final _local = LocalChatSessionCoordinator();
+  StreamSubscription<void>? _authChanges;
+  Future<void> _serial = Future<void>.value();
+  ChatAuthIdentity? identity;
+  List<ChatOrganization> organizations = const [];
+  ChatOrganization? organization;
+  AuthenticatedChatResources? resources;
+  String? errorCode;
+  bool busy = false;
+  bool _closed = false;
+  bool _signingOut = false;
+  Future<void>? _closing;
+  int _epoch = 0;
+
+  @override
+  LocalChatSessionState get state => _local.cleanupPending
+      ? LocalChatSessionState.cleanupPending
+      : resources?.usable == true
+      ? LocalChatSessionState.active
+      : LocalChatSessionState.idle;
+
+  void start() {
+    _authChanges = backend.changes.listen(
+      (_) {
+        if (backend.currentBinding != identity?.binding) _fence();
+        unawaited(refresh());
+      },
+      onError: (Object _, StackTrace __) {
+        _fence();
+        errorCode = 'auth_refresh_failed';
+        _notify();
+      },
+    );
+    unawaited(refresh());
+  }
+
+  void _notify() {
+    if (!_closed) notifyListeners();
+  }
+
+  void _fence() {
+    _epoch++;
+    resources?.fence();
+    _notify();
+  }
+
+  Future<void> _enqueue(Future<void> Function() action) {
+    final next = _serial.then((_) async {
+      if (_closed) return;
+      busy = true;
+      errorCode = null;
+      _notify();
+      try {
+        await action();
+      } on Object catch (error) {
+        if (error is AuthenticatedChatFailure &&
+            {
+              'chat_authority_invalid',
+              'auth_required',
+              'auth_session_changed',
+            }.contains(error.code)) {
+          _fence();
+          try {
+            await _dropResources();
+            if (error.code != 'chat_authority_invalid') {
+              final previous = identity;
+              if (previous != null) await store.purgeIdentity(previous);
+              identity = null;
+              organizations = const [];
+              organization = null;
+            }
+          } on Object {
+            /* Retry remains blocked. */
+          }
+        }
+        // No backend exception, token, prompt, or user data reaches a log/UI.
+        errorCode = _local.cleanupPending
+            ? 'local_cleanup_pending'
+            : 'chat_setup_failed';
+      } finally {
+        busy = false;
+        _notify();
+      }
+    });
+    _serial = next;
+    return next;
+  }
+
+  Future<void> signIn(String email, String password) => _enqueue(() async {
+    await backend.signIn(email, password);
+    await _refresh();
+  });
+
+  Future<void> refresh() => _enqueue(_refresh);
+
+  Future<void> _refresh() async {
+    if (_signingOut) return;
+    final previous = identity;
+    if (previous != null && backend.currentBinding != previous.binding) {
+      _fence();
+      await _dropResources();
+      await store.purgeIdentity(previous);
+      identity = null;
+      organization = null;
+      organizations = const [];
+    }
+    final epoch = _epoch;
+    final verified = await backend.verifyIdentity();
+    if (_closed || epoch != _epoch) return;
+    if (verified == null) return;
+    if (backend.currentBinding != verified.binding) return;
+    identity = verified;
+    final list = await backend.organizations(verified);
+    if (!_current(verified, epoch)) return;
+    organizations = list;
+    final selected =
+        organization?.id ?? await store.selectedOrganization(verified);
+    if (!_current(verified, epoch)) return;
+    ChatOrganization? target;
+    for (final item in list) {
+      if (item.id == selected) target = item;
+    }
+    if (target == null && list.length == 1) target = list.single;
+    if (target == null) {
+      if (resources != null) {
+        _fence();
+        await _dropResources();
+      }
+      organization = null;
+      if (list.isEmpty) errorCode = 'no_active_membership';
+      return;
+    }
+    await _open(verified, target);
+  }
+
+  bool _current(ChatAuthIdentity value, int epoch) =>
+      !_closed &&
+      !_signingOut &&
+      epoch == _epoch &&
+      backend.currentBinding == value.binding;
+
+  Future<void> selectOrganization(ChatOrganization value) => _enqueue(() async {
+    final current = identity;
+    if (current == null || !organizations.any((item) => item.id == value.id))
+      return;
+    if (organization?.id != value.id && resources != null) {
+      _fence();
+      await _dropResources();
+    }
+    await _open(current, value);
+  });
+
+  Future<void> _open(
+    ChatAuthIdentity current,
+    ChatOrganization selected,
+  ) async {
+    final epoch = _epoch;
+    final conversation = await store.conversation(current, selected.id);
+    if (!_current(current, epoch)) return;
+    final grant = await backend.openConversation(
+      current,
+      selected,
+      conversation,
+    );
+    if (!_current(current, epoch)) return;
+    final previous = resources;
+    if (previous?.grant.fence == grant.fence && previous!.usable) {
+      await previous.reconnect();
+      return;
+    }
+    if (previous != null) {
+      _fence();
+      await _dropResources();
+    }
+    if (_closed || backend.currentBinding != current.binding) return;
+    final admittedEpoch = _epoch;
+    final directory = store.namespace(current, grant);
+    AuthenticatedChatResources? opened;
+    final local = _local.openSession(
+      namespace: directory.path,
+      stopLifecycleAndOutbox: () async {
+        await opened?.closePreservingData();
+      },
+      purgeLocalData: () => store.purgeNamespace(current, grant),
+    );
+    try {
+      opened = await AuthenticatedChatResources.open(
+        directory: directory,
+        session: local.repository,
+        grant: grant,
+        api: apiFactory(current),
+        isCurrentSession: () => _current(current, admittedEpoch),
+      );
+      if (!_current(current, admittedEpoch)) {
+        if (_closed) {
+          await opened.closePreservingData();
+        } else {
+          await _local.logout();
+        }
+        return;
+      }
+      resources = opened;
+      organization = selected;
+      await store.selectOrganization(current, selected.id);
+      _notify();
+      await opened.start();
+    } on Object {
+      if (_local.state == LocalChatSessionState.active) await _local.logout();
+      resources = null;
+      rethrow;
+    }
+  }
+
+  Future<void> _dropResources() async {
+    if (_local.cleanupPending) {
+      await _local.retryCleanup();
+    } else {
+      await _local.logout();
+    }
+    resources = null;
+  }
+
+  Future<void> signOut() {
+    _signingOut = true;
+    _fence();
+    return _enqueue(() async {
+      final previous = identity;
+      await _dropResources();
+      if (previous != null) await store.purgeIdentity(previous);
+      // If sign-out fails, keep admission blocked until explicit retry.
+      await backend.signOut();
+      identity = null;
+      organization = null;
+      organizations = const [];
+      _signingOut = false;
+    });
+  }
+
+  @override
+  Future<void> retryCleanup() => _enqueue(() async {
+    await _local.retryCleanup();
+    resources = null;
+    if (_signingOut) {
+      final previous = identity;
+      if (previous != null) await store.purgeIdentity(previous);
+      await backend.signOut();
+      identity = null;
+      _signingOut = false;
+    }
+    await _refresh();
+  });
+
+  void setForeground(bool foreground) {
+    resources?.setForeground(foreground);
+    if (foreground) unawaited(refresh());
+  }
+
+  Future<void> closePreservingData() => _closing ??= _closePreservingData();
+
+  Future<void> _closePreservingData() async {
+    _closed = true;
+    _fence();
+    await _authChanges?.cancel();
+    await _serial;
+    await resources?.closePreservingData();
+    super.dispose();
+  }
+}
