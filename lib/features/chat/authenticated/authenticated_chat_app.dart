@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../application/chat_session_coordinator.dart';
+import '../infrastructure/production_chat_directory.dart';
 import '../infrastructure/production_chat_transport.dart';
 import '../presentation/chat_screen.dart';
 import '../presentation/chat_session_gate.dart';
@@ -30,11 +31,20 @@ Future<void> runAuthenticatedChatApp() async {
       store: AuthenticatedChatStore(
         Directory('${support.path}/authenticated-chat-v1'),
       ),
-      apiFactory: (identity) => ProductionChatTransport(
-        origin: config.chatOrigin,
-        allowedHosts: {config.chatOrigin.authority},
-        accessToken: () => backend.accessToken(identity),
-      ),
+      apiFactory: (identity) {
+        Future<String?> token() => backend.accessToken(identity);
+        ProductionChatApi transport(Uri origin) => ProductionChatTransport(
+          origin: origin,
+          allowedHosts: {origin.authority},
+          accessToken: token,
+        );
+        if (!config.useDirectory) return transport(config.chatOrigin);
+        final directory = ProductionChatDirectory(accessToken: token);
+        return DirectoryProductionChatApi(
+          resolve: directory.resolve,
+          transport: transport,
+        );
+      },
     );
     runApp(AuthenticatedChatApp(controller: controller));
   } on Object {

@@ -10,6 +10,7 @@ final class AuthenticatedChatConfiguration {
     required this.supabaseOrigin,
     required this.publishableKey,
     required this.chatOrigin,
+    this.useDirectory = false,
   }) {
     if (supabaseOrigin.toString() !=
             'https://xzcvgxnhospcedeebnsf.supabase.co' ||
@@ -39,11 +40,13 @@ final class AuthenticatedChatConfiguration {
         chatOrigin: Uri.parse(
           const String.fromEnvironment('TIMEFIT_AX_CHAT_ORIGIN'),
         ),
+        useDirectory: const bool.fromEnvironment('TIMEFIT_AX_USE_DIRECTORY'),
       );
 
   final Uri supabaseOrigin;
   final String publishableKey;
   final Uri chatOrigin;
+  final bool useDirectory;
 }
 
 final class AuthenticatedChatFailure implements Exception {

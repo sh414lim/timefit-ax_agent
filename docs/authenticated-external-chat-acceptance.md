@@ -61,3 +61,11 @@ that finished while the app was in the background.
 This change edits no existing chat/home UI files, production identity/signing,
 container entrypoint, operational secrets or database schema. It is not a
 production mobile release.
+
+After real acceptance and endpoint registration, the operator may explicitly
+enable `TIMEFIT_AX_USE_DIRECTORY=true`. This uses the authenticated gateway's
+exact directory v1 contract and discovers the current HTTPS origin for each
+exchange. Unavailable/expired/malformed records or auth failures have no static
+fallback. The server authority pin and original request IDs remain unchanged
+across a URL rotation. The current pre-registration acceptance build keeps
+directory mode disabled; this does not activate a production mobile release.
