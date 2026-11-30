@@ -181,6 +181,12 @@ final class ProductionChatExecutor implements CommandExecutor {
                   : null,
             );
     } on ProductionChatFailure catch (failure) {
+      if (failure.code == 'production_authority_changed') {
+        return CommandExecutionResult(
+          ExecutionDisposition.authRequired,
+          errorCode: attempted ? _unknown : 'production_authority_changed',
+        );
+      }
       if (failure.code == 'production_auth_required') return _auth(attempted);
       return attempted
           ? _deferred(_unknown)

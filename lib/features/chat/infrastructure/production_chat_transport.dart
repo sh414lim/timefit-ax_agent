@@ -11,13 +11,22 @@ final class ProductionChatFailure implements Exception {
 }
 
 final class ProductionChatScope {
-  ProductionChatScope({required this.tenantId, required this.conversationId}) {
+  ProductionChatScope({
+    required this.tenantId,
+    required this.conversationId,
+    this.authorityRevision,
+  }) {
     requireChatUuid(tenantId);
     requireChatUuid(conversationId);
+    if (authorityRevision != null &&
+        !RegExp(r'^v1\.[0-9a-f]{64}$').hasMatch(authorityRevision!)) {
+      throw const FormatException('Invalid authority revision');
+    }
   }
 
   final String tenantId;
   final String conversationId;
+  final String? authorityRevision;
 }
 
 void requireChatUuid(String value) {
@@ -264,6 +273,7 @@ final class ProductionChatTransport implements ProductionChatApi {
           readyPayload['persistence'] != 'private-sqlite') {
         throw const FormatException('Invalid production ready');
       }
+      requireProductionAuthorityRevision(scope, readyPayload);
       remaining();
       final command = jsonEncode(<String, Object>{
         'protocolVersion': 1,
@@ -334,6 +344,18 @@ final class ProductionChatTransport implements ProductionChatApi {
         // Cleanup cannot change the durable result.
       }
     }
+  }
+}
+
+/// Called before writing either lookup or send. A stale namespace must never
+/// carry an old pending request into a newly granted server authority scope.
+void requireProductionAuthorityRevision(
+  ProductionChatScope scope,
+  Map<String, dynamic> readyPayload,
+) {
+  final expected = scope.authorityRevision;
+  if (expected != null && readyPayload['authorityRevision'] != expected) {
+    throw const ProductionChatFailure('production_authority_changed');
   }
 }
 

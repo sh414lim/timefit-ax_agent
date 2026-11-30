@@ -4,6 +4,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:timefit_native/features/chat/infrastructure/production_chat_transport.dart';
 
 void main() {
+  test(
+    'a pinned authority rejects missing or rotated server grants before dispatch',
+    () {
+      final expected = 'v1.${'a' * 64}';
+      final scope = ProductionChatScope(
+        tenantId: '11111111-1111-4111-8111-111111111111',
+        conversationId: '22222222-2222-4222-8222-222222222222',
+        authorityRevision: expected,
+      );
+      requireProductionAuthorityRevision(scope, {
+        'authorityRevision': expected,
+      });
+      for (final value in [null, 'v1.${'b' * 64}', 1]) {
+        expect(
+          () => requireProductionAuthorityRevision(scope, {
+            'authorityRevision': value,
+          }),
+          throwsA(
+            isA<ProductionChatFailure>().having(
+              (failure) => failure.commandSent,
+              'sent',
+              false,
+            ),
+          ),
+        );
+      }
+    },
+  );
   test('origin must be HTTPS and match the explicitly approved authority', () {
     for (final uri in <String>[
       'http://chat.example.invalid',
