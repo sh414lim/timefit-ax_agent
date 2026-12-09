@@ -5,7 +5,14 @@ import 'package:flutter/material.dart';
 import '../../../../app/theme/timefit_ax_visual_tokens.dart';
 import '../../../home/presentation/widgets/brand_asset_slot.dart';
 
-enum AxRequestStage { accepted, providerStarted, completed, uncertain, failed }
+enum AxRequestStage {
+  deliveryUnknown,
+  accepted,
+  providerStarted,
+  completed,
+  uncertain,
+  failed,
+}
 
 /// Presentation-only. A transport must attest providerStarted; local enqueue
 /// and an accepted acknowledgement alone never imply model work.
@@ -15,6 +22,7 @@ final class AxRequestProgress {
     required this.requestId,
     required this.revision,
     required this.stage,
+    this.safeToRetry = false,
   });
 
   final String conversationId;
@@ -22,12 +30,25 @@ final class AxRequestProgress {
   final int revision;
   final AxRequestStage stage;
 
+  /// The caller must have evidence that the same request never reached the
+  /// server before exposing a retry.
+  final bool safeToRetry;
+
+  bool get hasReceipt => switch (stage) {
+    AxRequestStage.accepted ||
+    AxRequestStage.providerStarted ||
+    AxRequestStage.completed ||
+    AxRequestStage.uncertain => true,
+    AxRequestStage.deliveryUnknown || AxRequestStage.failed => false,
+  };
+
   AxRequestProgress apply(AxRequestProgress update) {
     if (conversationId != update.conversationId ||
         requestId != update.requestId ||
         stage == AxRequestStage.completed ||
         stage == AxRequestStage.failed ||
         update.revision <= revision ||
+        (hasReceipt && !update.hasReceipt) ||
         (stage == AxRequestStage.uncertain &&
             update.stage == AxRequestStage.providerStarted) ||
         (stage == AxRequestStage.providerStarted &&

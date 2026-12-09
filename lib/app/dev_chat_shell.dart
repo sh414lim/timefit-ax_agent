@@ -35,9 +35,11 @@ import '../features/conversations/presentation/archived_conversation_screen.dart
 import '../features/conversations/presentation/conversation_list_screen.dart';
 import '../features/conversations/presentation/conversation_menu.dart';
 import '../features/home/presentation/home_screen.dart';
+import '../features/home/presentation/widgets/ax_mobile_home.dart';
 import '../features/home/presentation/widgets/timefit_loading_mark.dart';
 
 import 'theme/timefit_ax_visual_tokens.dart';
+import 'widgets/ax_hologram_chrome.dart';
 
 typedef DevChatDatabaseFactory = Future<AppDatabase> Function();
 typedef DevAttachmentRootFactory = Future<Directory> Function();
@@ -170,6 +172,8 @@ class _DevChatShellState extends State<DevChatShell>
   final FocusNode _homeDraftFocusNode = FocusNode();
   final TextEditingController _newDraftController = TextEditingController();
   final FocusNode _newDraftFocusNode = FocusNode();
+  final _homeSuggestion = ValueNotifier<AxSuggestion?>(null);
+  final _newSuggestion = ValueNotifier<AxSuggestion?>(null);
   final TextEditingController _listSearchController = TextEditingController();
   final PageStorageBucket _listStorage = PageStorageBucket();
   final Map<String, String> _roomTextDrafts = <String, String>{};
@@ -189,6 +193,8 @@ class _DevChatShellState extends State<DevChatShell>
     final home = _homeDraftController.text;
     final newChat = _newDraftController.text;
     if (home == _lastHomeDraft && newChat == _lastNewDraft) return;
+    if (_homeSuggestion.value?.prompt != home) _homeSuggestion.value = null;
+    if (_newSuggestion.value?.prompt != newChat) _newSuggestion.value = null;
     _lastHomeDraft = home;
     _lastNewDraft = newChat;
     _firstDraftRevision += 1;
@@ -201,6 +207,7 @@ class _DevChatShellState extends State<DevChatShell>
   String? _personalConnectionError;
   bool _personalConnecting = false;
   String? _selectedConversationId;
+  Stream<String?>? _roomTitle;
   Object? _initializationError;
   bool _creatingConversation = false;
   bool _showingArchive = false;
@@ -450,6 +457,9 @@ class _DevChatShellState extends State<DevChatShell>
     final session = _session!;
     setState(() {
       _selectedConversationId = conversationId;
+      _roomTitle = _newExperience
+          ? _conversationRepository!.watchTitle(conversationId)
+          : null;
       _composer = null;
       _selectingAttachments = false;
     });
@@ -498,6 +508,7 @@ class _DevChatShellState extends State<DevChatShell>
       _creatingConversation = false;
       _composer = null;
       _selectedConversationId = null;
+      _roomTitle = null;
       _showingNewChat = false;
       _quietHomeSend = false;
       _selectingAttachments = false;
@@ -762,6 +773,8 @@ class _DevChatShellState extends State<DevChatShell>
     _homeDraftFocusNode.dispose();
     _newDraftFocusNode.dispose();
     _newDraftController.dispose();
+    _homeSuggestion.dispose();
+    _newSuggestion.dispose();
     _listSearchController.dispose();
     _conversationActions?.removeListener(_handleActionsState);
     _conversationActions?.dispose();
@@ -857,6 +870,7 @@ class _DevChatShellState extends State<DevChatShell>
 
   Widget _buildAxNavigator(bool compact, bool wide) {
     final bool split = wide && _showingConversationList && !_showingArchive;
+    final bool hologram = !wide;
     final bool ios = Theme.of(context).platform == TargetPlatform.iOS;
     final bool reduce = MediaQuery.disableAnimationsOf(context);
     final bool flow = _selectedConversationId != null || _showingNewChat;
@@ -874,6 +888,7 @@ class _DevChatShellState extends State<DevChatShell>
                 }
               : _requestAxBack,
           activeConversationId: split ? _selectedConversationId : null,
+          hologram: hologram,
         ),
       );
     }
@@ -909,8 +924,12 @@ class _DevChatShellState extends State<DevChatShell>
         pages: [
           page(
             'ax-home',
-            widget._staging
-                ? _modeSurface(compact, _buildHome(controller))
+            widget._staging || hologram
+                ? _modeSurface(
+                    compact,
+                    _buildHome(controller),
+                    hologram: hologram,
+                  )
                 : _buildHome(controller),
           ),
           if (_showingConversationList)
@@ -920,7 +939,11 @@ class _DevChatShellState extends State<DevChatShell>
                   ? const Scaffold(
                       body: Center(child: Text('대화를 선택하거나 새 채팅을 시작하세요.')),
                     )
-                  : _modeSurface(compact, list(sidebar: false)),
+                  : _modeSurface(
+                      compact,
+                      list(sidebar: false),
+                      hologram: hologram,
+                    ),
             ),
           if (_showingArchive)
             page(
@@ -933,12 +956,14 @@ class _DevChatShellState extends State<DevChatShell>
               _modeSurface(
                 compact,
                 _selectedConversationId == null
-                    ? _buildDraft(_requestAxBack)
+                    ? _buildDraft(_requestAxBack, hologram: hologram)
                     : _buildRoom(
                         _selectedConversationId!,
                         compact,
                         _requestAxBack,
+                        hologram: hologram,
                       ),
+                hologram: hologram,
                 includesWaitingStatus:
                     compact && _selectedConversationId != null,
               ),
@@ -973,19 +998,26 @@ class _DevChatShellState extends State<DevChatShell>
     bool compact,
     Widget child, {
     bool includesWaitingStatus = false,
+    bool hologram = false,
   }) => Material(
     child: Column(
       children: [
-        _DevLocalModeBanner(
-          staging: widget._staging,
-          compact: compact,
-          includesWaitingStatus: includesWaitingStatus,
-          personalChatOptIn: false,
-          personalConnected: false,
-          personalConnecting: false,
-          connectionError: null,
-          onConnect: () {},
-        ),
+        if (hologram)
+          SafeArea(
+            bottom: false,
+            child: AxHologramEnvironment(staging: widget._staging),
+          )
+        else
+          _DevLocalModeBanner(
+            staging: widget._staging,
+            compact: compact,
+            includesWaitingStatus: includesWaitingStatus,
+            personalChatOptIn: false,
+            personalConnected: false,
+            personalConnecting: false,
+            connectionError: null,
+            onConnect: () {},
+          ),
         Expanded(
           child: Builder(
             builder: (context) => MediaQuery.removePadding(
@@ -1038,45 +1070,50 @@ class _DevChatShellState extends State<DevChatShell>
   Widget _buildRoom(
     String conversationId,
     bool compactKeyboardLayout,
-    VoidCallback onBack,
-  ) {
+    VoidCallback onBack, {
+    bool hologram = false,
+  }) {
     final composer = _composer;
-    return Column(
-      children: <Widget>[
-        Expanded(
-          child: ChatScreen.repository(
-            title: '로컬 대화',
-            axBranding: _newExperience,
-            repository: _messageRepository!,
-            conversationId: conversationId,
-            composerController: composer,
-            onBack: onBack,
-            localModeLabel: !compactKeyboardLayout
-                ? _personalPairing == null
-                      ? '서버 미연결 · 이 기기에 대기 중'
-                      : 'Mac 개인 서버 연결됨 · Outbox 전송 중'
-                : null,
-            onAddAttachment: _personalPairing == null
-                ? () => unawaited(_chooseAttachments())
-                : null,
-            onRemoveQueuedAttachment: _removeQueuedAttachment,
-            onOpenAttachment: _openLocalAttachmentPreview,
-            isSelectingAttachments: _selectingAttachments,
-            compactKeyboardLayout: compactKeyboardLayout,
-            savesLocallyOnly: _personalPairing == null,
-          ),
-        ),
-      ],
+    Widget screen(String title) => ChatScreen.repository(
+      title: title,
+      axBranding: _newExperience,
+      hologram: hologram,
+      repository: _messageRepository!,
+      conversationId: conversationId,
+      composerController: composer,
+      onBack: onBack,
+      localModeLabel: !hologram && !compactKeyboardLayout
+          ? _personalPairing == null
+                ? '서버 미연결 · 이 기기에 대기 중'
+                : 'Mac 개인 서버 연결됨 · Outbox 전송 중'
+          : null,
+      onAddAttachment: _personalPairing == null
+          ? () => unawaited(_chooseAttachments())
+          : null,
+      onRemoveQueuedAttachment: _removeQueuedAttachment,
+      onOpenAttachment: _openLocalAttachmentPreview,
+      isSelectingAttachments: _selectingAttachments,
+      compactKeyboardLayout: compactKeyboardLayout,
+      savesLocallyOnly: _personalPairing == null,
+    );
+    if (!_newExperience) return screen('로컬 대화');
+    return StreamBuilder<String?>(
+      key: ValueKey(conversationId),
+      stream: _roomTitle,
+      builder: (context, snapshot) =>
+          screen(hologram ? snapshot.data ?? '새 대화' : '로컬 대화'),
     );
   }
 
-  Widget _buildDraft(VoidCallback onBack) => TimeFitNewChatHome(
-    controller: _newDraftController,
-    focusNode: _newDraftFocusNode,
-    onBack: onBack,
-    onSend: () => unawaited(_sendFirst(_newDraftController)),
-    sendEnabled: !_sendingFirst,
-  );
+  Widget _buildDraft(VoidCallback onBack, {required bool hologram}) =>
+      TimeFitNewChatHome(
+        controller: _newDraftController,
+        focusNode: _newDraftFocusNode,
+        onBack: onBack,
+        onSend: () => unawaited(_sendFirst(_newDraftController)),
+        sendEnabled: !_sendingFirst,
+        selectedSuggestion: hologram ? _newSuggestion : null,
+      );
 
   Widget _buildArchive(VoidCallback onBack) => ArchivedConversationScreen(
     conversations: _conversationRepository!.watchArchivedConversations(),
@@ -1113,6 +1150,7 @@ class _DevChatShellState extends State<DevChatShell>
       sendEnabled: !_sendingFirst,
       draftController: _homeDraftController,
       draftFocusNode: _homeDraftFocusNode,
+      selectedSuggestion: _newExperience ? _homeSuggestion : null,
     );
   }
 
@@ -1120,6 +1158,7 @@ class _DevChatShellState extends State<DevChatShell>
     ConversationListController controller, {
     required VoidCallback onBack,
     String? activeConversationId,
+    bool hologram = false,
   }) {
     return ConversationListScreen(
       controller: controller,
@@ -1127,6 +1166,7 @@ class _DevChatShellState extends State<DevChatShell>
       loadOnMount: false,
       onBack: onBack,
       selectedConversationId: activeConversationId,
+      hologram: hologram,
       onNewConversation: _beginConversation,
       onOpenSettings: () {
         if (!_newExperience) {

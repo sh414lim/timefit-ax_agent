@@ -6,6 +6,7 @@ import '../../../app/theme/tokens.dart';
 import '../../conversations/application/conversation_list_controller.dart';
 import 'business_preview_screen.dart';
 import 'demo_home_action.dart';
+import 'widgets/ax_mobile_home.dart';
 import 'widgets/brand_asset_slot.dart';
 import 'widgets/demo_quick_composer.dart';
 import 'widgets/reconstructed_action_glyph.dart';
@@ -23,6 +24,7 @@ class DemoHomeScreen extends StatefulWidget {
     this.onPreviewAction,
     this.onSend,
     this.sendEnabled = true,
+    this.selectedSuggestion,
     super.key,
   });
 
@@ -36,6 +38,7 @@ class DemoHomeScreen extends StatefulWidget {
   final ValueChanged<DemoHomeAction>? onPreviewAction;
   final VoidCallback? onSend;
   final bool sendEnabled;
+  final ValueNotifier<AxSuggestion?>? selectedSuggestion;
 
   @override
   State<DemoHomeScreen> createState() => _DemoHomeScreenState();
@@ -95,6 +98,8 @@ class _DemoHomeScreenState extends State<DemoHomeScreen> {
   Widget build(BuildContext context) {
     final tokens = TimeFitAxVisualTokens.of(context);
     final preview = _preview;
+    final selected = widget.selectedSuggestion;
+    final onSend = widget.onSend;
     return Scaffold(
       backgroundColor: tokens.canvas,
       body: preview == null
@@ -115,6 +120,16 @@ class _DemoHomeScreenState extends State<DemoHomeScreen> {
                           composerKey: _composerKey,
                           onSend: widget.onSend,
                           sendEnabled: widget.sendEnabled,
+                        )
+                      : selected != null && onSend != null
+                      ? AxMobileHome(
+                          controller: _draft,
+                          focusNode: _draftFocus,
+                          composerKey: _composerKey,
+                          selectedSuggestion: selected,
+                          onSend: onSend,
+                          sendEnabled: widget.sendEnabled,
+                          onOpenConversationList: widget.onOpenConversationList,
                         )
                       : _MobileHome(
                           onOpenConversationList: widget.onOpenConversationList,
@@ -148,6 +163,7 @@ class TimeFitNewChatHome extends StatelessWidget {
     required this.onBack,
     required this.onSend,
     required this.sendEnabled,
+    this.selectedSuggestion,
     super.key,
   });
 
@@ -156,9 +172,25 @@ class TimeFitNewChatHome extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback onSend;
   final bool sendEnabled;
+  final ValueNotifier<AxSuggestion?>? selectedSuggestion;
 
   @override
   Widget build(BuildContext context) {
+    if (selectedSuggestion case final selected?) {
+      return Scaffold(
+        body: SafeArea(
+          child: AxMobileHome(
+            controller: controller,
+            focusNode: focusNode,
+            composerKey: const Key('new-chat-composer'),
+            selectedSuggestion: selected,
+            onSend: onSend,
+            sendEnabled: sendEnabled,
+            onBack: onBack,
+          ),
+        ),
+      );
+    }
     final tokens = TimeFitAxVisualTokens.of(context);
     return Scaffold(
       backgroundColor: tokens.canvas,

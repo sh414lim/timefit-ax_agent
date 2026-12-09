@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timefit_native/app/app.dart';
 import 'package:timefit_native/app/dev_chat_shell.dart';
+import 'package:timefit_native/app/widgets/ax_hologram_chrome.dart';
 import 'package:timefit_native/core/database/app_database.dart';
 import 'package:timefit_native/features/attachments/application/attachment_picker.dart';
 import 'package:timefit_native/features/attachments/domain/attachment_policy.dart';
@@ -76,11 +77,12 @@ void main() {
       }
 
       try {
-        await tap(find.byTooltip('메뉴 샘플'));
+        await tap(find.byTooltip('채팅 목록'));
         await tap(find.byTooltip('새 채팅'));
         await tester.enterText(find.byType(TextField), '기존 방을 만드는 예시');
+        await tester.pump();
         await tap(find.byTooltip('메시지 보내기'));
-        await _pumpUntilFinder(tester, find.text('로컬 대화'));
+        await _pumpUntilFinder(tester, find.text('새 대화'));
         await tester.enterText(find.byType(TextField), 'IME 동작 검증 초안');
         await inset(400);
         final normal = axNavigator();
@@ -116,7 +118,7 @@ void main() {
         expect(samePolicyRebuilds, isEmpty);
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
-        expect(find.text('로컬 대화'), findsOneWidget);
+        expect(find.text('새 대화'), findsOneWidget);
         expect(find.text('IME 동작 검증 초안'), findsOneWidget);
         await inset(0);
         await tester.binding.handlePopRoute();
@@ -161,12 +163,17 @@ void main() {
             },
           ),
         );
-        await _pumpUntilFinder(tester, find.byTooltip('메뉴 샘플'));
+        await _pumpUntilFinder(tester, find.byTooltip('채팅 목록'));
         final shell = tester.widget<DevChatShell>(find.byType(DevChatShell));
         expect(shell.personalChatOptIn, isFalse);
         expect(shell.personalChatApi, isNull);
         expect(find.textContaining('Mac 서버 연결'), findsNothing);
-        expect(find.text('스테이징 로컬 모드 · 로그인/서버 연결 없음'), findsOneWidget);
+        final environment = find.byType(AxHologramEnvironment);
+        expect(environment, findsOneWidget);
+        expect(
+          tester.widget<AxHologramEnvironment>(environment).staging,
+          isTrue,
+        );
       }
 
       Future<void> close() async {
@@ -177,13 +184,15 @@ void main() {
       await mount();
       const question = 'synthetic staging local chat';
       await tester.enterText(find.byType(TextField), question);
+      await tester.pump();
       await tester.tap(find.byTooltip('메시지 보내기'));
       final transcript = find.descendant(
         of: find.byType(ChatScreen),
         matching: find.text(question),
       );
       await _pumpUntilFinder(tester, transcript);
-      expect(find.text('서버 미연결 · 이 기기에 대기 중'), findsOneWidget);
+      expect(find.text('전송 대기 중'), findsOneWidget);
+      expect(find.byType(AxHologramEnvironment), findsOneWidget);
       expect(find.textContaining('Mac 서버 연결'), findsNothing);
       await close();
 
@@ -227,7 +236,7 @@ void main() {
       });
 
       await mount();
-      await tester.tap(find.byTooltip('메뉴 샘플'));
+      await tester.tap(find.byTooltip('채팅 목록'));
       await _settleFileIo(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byType(ConversationListRow));

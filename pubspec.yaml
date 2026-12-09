@@ -46,3 +46,11 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/ax_hologram/ax-hologram-hero.jpg
+    - assets/ax_hologram/Pretendard-OFL.txt
+    - assets/ax_hologram/Lucide-LICENSE.txt
+  fonts:
+    - family: AxPretendard
+      fonts:
+        - asset: assets/ax_hologram/PretendardVariable.ttf
