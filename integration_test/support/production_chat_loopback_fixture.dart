@@ -57,7 +57,7 @@ void registerProductionChatLoopbackFixture() {
       late MessageRepositoryImpl repository;
       late ComposerController composer;
       var now = DateTime.now().toUtc();
-      var nextId = phase == 'send' ? 1 : 7;
+      var nextId = phase == 'send' ? 1 : 8;
       final initialized = await tester.runAsync(() async {
         final support = await getApplicationSupportDirectory();
         root = Directory('${support.path}/local-production-fixture/$runId');
@@ -84,7 +84,10 @@ void registerProductionChatLoopbackFixture() {
                 ),
               );
         }
-        repository = MessageRepositoryImpl(database: db);
+        repository = MessageRepositoryImpl(
+          database: db,
+          showProductionOutcomes: true,
+        );
         composer = ComposerController(
           conversationId: scope.conversationId,
           submitter: SendMessage(
@@ -133,12 +136,14 @@ void registerProductionChatLoopbackFixture() {
         );
         await settle();
         if (phase == 'send') {
-          for (var n = 1; n <= 6; n++) {
-            await tester.enterText(
-              find.byType(TextField),
-              n == 6 ? 'synthetic-failure' : 'synthetic-turn-$n',
-            );
+          for (var n = 1; n <= 7; n++) {
+            await tester.enterText(find.byType(TextField), switch (n) {
+              5 => 'synthetic-rejected',
+              7 => 'synthetic-failure',
+              _ => 'synthetic-turn-$n',
+            });
             await tester.pump();
+            expect(composer.canSubmit, isTrue);
             await tester.tap(find.byTooltip('메시지 보내기'));
             await tester.pump();
             await tester.runAsync(() async {
@@ -160,12 +165,12 @@ void registerProductionChatLoopbackFixture() {
         late List<String?> assistantIds;
         await tester.runAsync(() async {
           final rows = await db.messageDao.readTimeline(scope.conversationId);
-          expect(rows, hasLength(11));
+          expect(rows, hasLength(12));
           expect(
             rows
                 .where((r) => r.senderKind == 'user')
                 .map((r) => r.clientMessageId),
-            orderedEquals(List.generate(6, (i) => id(i + 1))),
+            orderedEquals(List.generate(7, (i) => id(i + 1))),
           );
           assistantIds = rows
               .where((r) => r.senderKind == 'system')
@@ -174,8 +179,12 @@ void registerProductionChatLoopbackFixture() {
           expect(assistantIds.toSet(), hasLength(5));
           expect(assistantIds, isNot(contains(null)));
           final outbox = await db.outboxDao.getAll();
-          expect(outbox, hasLength(6));
+          expect(outbox, hasLength(7));
           expect(outbox.every((r) => r.state == 'completed'), isTrue);
+          expect(
+            outbox.singleWhere((r) => r.id == id(5)).lastErrorCode,
+            'production_provider_rejected',
+          );
           expect(outbox.last.lastErrorCode, 'production_dispatch_unknown');
           if (phase == 'recover') {
             final previous = jsonDecode(await manifest.readAsString()) as Map;
@@ -186,6 +195,8 @@ void registerProductionChatLoopbackFixture() {
           }
         });
         expect(find.text('로컬 테스트 응답 5'), findsWidgets);
+        expect(find.text('답변 요청이 거절됐어요.'), findsOneWidget);
+        expect(find.text('답변 결과를 확인할 수 없어요.'), findsOneWidget);
         debugPrint('TIMEFIT_LOCAL_PRODUCTION_UI_READY phase=$phase pid=$pid');
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(seconds: 5)),
@@ -209,14 +220,14 @@ void registerProductionChatLoopbackFixture() {
             await SendMessage(
               database: db,
               clock: () => now,
-              clientMessageId: () => id(7),
+              clientMessageId: () => id(8),
             ).submit(
               conversationId: scope.conversationId,
               bodyText: 'never-dispatch',
             );
             await (db.update(
               db.outboxCommands,
-            )..where((r) => r.id.equals(id(7)))).write(
+            )..where((r) => r.id.equals(id(8)))).write(
               const OutboxCommandsCompanion(
                 lastErrorCode: Value('production_dispatch_started'),
               ),
@@ -249,9 +260,9 @@ void registerProductionChatLoopbackFixture() {
               jsonEncode({
                 ...previous,
                 'recoverProcessId': pid,
-                'storedUserRows': 7,
+                'storedUserRows': 8,
                 'storedAssistantRows': 5,
-                'outboxRows': 7,
+                'outboxRows': 8,
               }),
             );
           }

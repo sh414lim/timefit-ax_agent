@@ -40,6 +40,44 @@ void requireChatUuid(String value) {
 String productionBodyDigest(String body) =>
     sha256.convert(utf8.encode(body.trim())).toString();
 
+const productionChatBodyByteLimit = 4096;
+const _productionFrameByteLimit = 8192;
+const _exampleChatId = '00000000-0000-0000-0000-000000000000';
+
+String _encodeChatCommand(
+  String requestId,
+  String conversationId, {
+  String? body,
+  required bool supportsRejection,
+}) => jsonEncode(<String, Object>{
+  'protocolVersion': 1,
+  'type': body == null ? 'chat.lookup' : 'chat.send',
+  'requestId': requestId,
+  'sessionId': conversationId,
+  if (body != null) 'message': body,
+  if (supportsRejection) 'resultContractVersion': 2,
+});
+
+bool productionChatSendFitsFrame(String body) =>
+    utf8
+        .encode(
+          _encodeChatCommand(
+            _exampleChatId,
+            _exampleChatId,
+            body: body.trim(),
+            supportsRejection: true,
+          ),
+        )
+        .length <=
+    _productionFrameByteLimit;
+
+bool isValidProductionChatBody(String body) {
+  final trimmed = body.trim();
+  return trimmed.isNotEmpty &&
+      utf8.encode(trimmed).length <= productionChatBodyByteLimit &&
+      productionChatSendFitsFrame(trimmed);
+}
+
 final class ProductionChatTurn {
   const ProductionChatTurn({
     required this.sequence,
@@ -57,7 +95,11 @@ final class ProductionChatTurn {
   final String state;
   final String? answer;
 
-  static ProductionChatTurn decode(Object? raw, String requestId) {
+  static ProductionChatTurn decode(
+    Object? raw,
+    String requestId, {
+    bool supportsRejection = false,
+  }) {
     if (raw is! Map<String, dynamic>) {
       throw const FormatException('Invalid chat turn');
     }
@@ -90,6 +132,7 @@ final class ProductionChatTurn {
           'pending',
           'complete',
           'dispatch_unknown',
+          if (supportsRejection) 'provider_rejected',
         }.contains(raw['state']) ||
         (complete &&
             (answer is! String ||
@@ -157,7 +200,7 @@ final class ProductionChatTransport implements ProductionChatApi {
     String requestId,
     String body,
   ) async {
-    if (body.trim().isEmpty || utf8.encode(body.trim()).length > 4096) {
+    if (!isValidProductionChatBody(body)) {
       throw const ProductionChatFailure('production_message_invalid');
     }
     final value = await _exchange(scope, requestId, body: body.trim());
@@ -274,14 +317,17 @@ final class ProductionChatTransport implements ProductionChatApi {
         throw const FormatException('Invalid production ready');
       }
       requireProductionAuthorityRevision(scope, readyPayload);
+      final supportsRejection = readyPayload['resultContractVersion'] == 2;
       remaining();
-      final command = jsonEncode(<String, Object>{
-        'protocolVersion': 1,
-        'type': body == null ? 'chat.lookup' : 'chat.send',
-        'requestId': requestId,
-        'sessionId': scope.conversationId,
-        if (body != null) 'message': body,
-      });
+      final command = _encodeChatCommand(
+        requestId,
+        scope.conversationId,
+        body: body,
+        supportsRejection: supportsRejection,
+      );
+      if (utf8.encode(command).length > _productionFrameByteLimit) {
+        throw const ProductionChatFailure('production_message_invalid');
+      }
       commandSent = body != null;
       socket.add(command);
       while (true) {
@@ -301,9 +347,17 @@ final class ProductionChatTransport implements ProductionChatApi {
           }
           return payload['turn'] == null
               ? null
-              : ProductionChatTurn.decode(payload['turn'], requestId);
+              : ProductionChatTurn.decode(
+                  payload['turn'],
+                  requestId,
+                  supportsRejection: supportsRejection,
+                );
         }
-        final turn = ProductionChatTurn.decode(payload['turn'], requestId);
+        final turn = ProductionChatTurn.decode(
+          payload['turn'],
+          requestId,
+          supportsRejection: supportsRejection,
+        );
         if (turn.bodySha256 != productionBodyDigest(body)) {
           throw const FormatException('Chat body mismatch');
         }
@@ -318,7 +372,10 @@ final class ProductionChatTransport implements ProductionChatApi {
             accepted.assistantId != turn.assistantId ||
             !((event['type'] == 'chat.completed' && turn.state == 'complete') ||
                 (event['type'] == 'chat.dispatch_unknown' &&
-                    turn.state == 'dispatch_unknown'))) {
+                    turn.state == 'dispatch_unknown') ||
+                (supportsRejection &&
+                    event['type'] == 'chat.provider_rejected' &&
+                    turn.state == 'provider_rejected'))) {
           throw const FormatException('Chat identity changed');
         }
         return turn;
@@ -361,7 +418,7 @@ void requireProductionAuthorityRevision(
 
 /// Bound depth/bytes and reject duplicate object keys before JSON decoding.
 Map<String, dynamic> decodeProductionJson(String raw) {
-  if (utf8.encode(raw).length > 8192)
+  if (utf8.encode(raw).length > _productionFrameByteLimit)
     throw const FormatException('Chat frame too large');
   final stack = <Set<String>?>[];
   var keyExpected = false;

@@ -8,6 +8,7 @@ import 'package:timefit_native/core/database/local_repository_session.dart';
 import 'package:timefit_native/features/chat/application/composer_controller.dart';
 import 'package:timefit_native/features/chat/application/send_message.dart';
 import 'package:timefit_native/features/chat/domain/chat_message.dart';
+import 'package:timefit_native/features/chat/infrastructure/production_chat_transport.dart';
 import 'package:timefit_native/features/chat/presentation/chat_screen.dart';
 import 'package:timefit_native/features/chat/presentation/widgets/chat_composer.dart';
 
@@ -37,6 +38,42 @@ void main() {
     await tester.pump();
     expect(find.text('10000/12000'), findsOneWidget);
     expect(_sendButton(tester).onPressed, isNotNull);
+  });
+
+  testWidgets('configured byte limit warns without truncating a Korean draft', (
+    WidgetTester tester,
+  ) async {
+    final submitter = _FakeSubmitter();
+    final controller = ComposerController(
+      conversationId: 'conversation',
+      submitter: submitter,
+      draftByteLimit: 4096,
+      draftFitsTransport: productionChatSendFitsFrame,
+    );
+    addTearDown(controller.dispose);
+    await _pumpComposer(tester, controller);
+
+    final exact = '${'가' * 1364}\n나';
+    final oversized = '${exact}x';
+    final field = find.byType(TextField);
+    await tester.enterText(field, oversized);
+    await tester.pump();
+    expect(controller.draft, oversized);
+    expect(find.text('메시지는 최대 4096바이트까지 보낼 수 있습니다.'), findsOneWidget);
+    expect(_sendButton(tester).onPressed, isNull);
+    expect(submitter.submitCalls, 0);
+
+    await tester.enterText(field, exact);
+    await tester.pump();
+    expect(find.text('메시지는 최대 4096바이트까지 보낼 수 있습니다.'), findsNothing);
+    expect(_sendButton(tester).onPressed, isNotNull);
+
+    final escaped = '"' * 4096;
+    await tester.enterText(field, escaped);
+    await tester.pump();
+    expect(controller.draft, escaped);
+    expect(_sendButton(tester).onPressed, isNull);
+    expect(find.text('전송할 수 있는 크기를 넘었습니다. 메시지를 나눠 보내 주세요.'), findsOneWidget);
   });
 
   testWidgets('send is disabled while a private attachment copy is pending', (

@@ -4,6 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:timefit_native/features/chat/infrastructure/production_chat_transport.dart';
 
 void main() {
+  test('body and escaped frame limits are enforced independently', () {
+    expect(isValidProductionChatBody('${'가' * 1364}\n나'), isTrue);
+    expect(isValidProductionChatBody('${'가' * 1364}\n나a'), isFalse);
+    expect(productionChatSendFitsFrame('"' * 4096), isFalse);
+    expect(isValidProductionChatBody('"' * 4096), isFalse);
+  });
+
   test(
     'a pinned authority rejects missing or rotated server grants before dispatch',
     () {

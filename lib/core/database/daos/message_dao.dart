@@ -130,6 +130,29 @@ class MessageDao extends DatabaseAccessor<AppDatabase> with _$MessageDaoMixin {
   Stream<List<LocalMessage>> watchTimeline(String conversationId) =>
       _timeline(conversationId).watch();
 
+  Selectable<({LocalMessage message, String? errorCode})> productionTimeline(
+    String conversationId,
+  ) =>
+      customSelect(
+        '''SELECT m.*, o.last_error_code AS chat_error_code
+       FROM local_messages m
+       LEFT JOIN outbox_commands o
+         ON o.id = m.local_id
+         AND o.aggregate_id = m.conversation_id
+         AND o.client_request_id = m.client_message_id
+         AND o.command_type = 'local_send_text_v1'
+         AND m.sender_kind = 'user'
+       WHERE m.conversation_id = ?
+       ORDER BY m.sequence IS NULL, m.sequence ASC, m.rowid ASC''',
+        variables: [Variable(conversationId)],
+        readsFrom: {localMessages, attachedDatabase.outboxCommands},
+      ).map(
+        (row) => (
+          message: localMessages.map(row.data),
+          errorCode: row.readNullable<String>('chat_error_code'),
+        ),
+      );
+
   void _validateImmutableIdentity(
     LocalMessage existing,
     CanonicalLocalMessage canonical,

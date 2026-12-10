@@ -224,6 +224,29 @@ void main() {
     });
 
     test(
+      'authenticated composer rejects oversized text before creating a request',
+      () async {
+        final controller = create();
+        await controller.refresh();
+        final resources = controller.resources!;
+        final exact = '${'가' * 1364}\n나';
+        resources.composer.updateDraft('${exact}x');
+        expect(resources.composer.isDraftOverByteLimit, isTrue);
+        await resources.composer.submit();
+        expect(await resources.database.outboxDao.getAll(), isEmpty);
+        expect(api.sends, 0);
+
+        resources.composer.updateDraft(exact);
+        expect(resources.composer.canSubmit, isTrue);
+        await resources.composer.submit();
+        expect(
+          (await resources.database.messageDao.getAll()).single.bodyText,
+          exact,
+        );
+      },
+    );
+
+    test(
       'background admission waits for foreground authority revalidation',
       () async {
         final controller = create();

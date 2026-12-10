@@ -1,5 +1,12 @@
 enum MessageDeliveryState { pending, uploading, sending, sent, failed }
 
+enum ChatRequestStatus {
+  inputRejected,
+  responsePending,
+  providerRejected,
+  dispatchUnknown,
+}
+
 class ChatMessage {
   const ChatMessage({
     required this.clientMessageId,
@@ -8,6 +15,7 @@ class ChatMessage {
     required this.displayedAt,
     required this.isMine,
     required this.deliveryState,
+    this.requestStatus,
   });
 
   final String clientMessageId;
@@ -16,4 +24,5 @@ class ChatMessage {
   final DateTime displayedAt;
   final bool isMine;
   final MessageDeliveryState deliveryState;
+  final ChatRequestStatus? requestStatus;
 }

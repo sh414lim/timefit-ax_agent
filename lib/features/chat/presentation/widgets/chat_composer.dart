@@ -300,7 +300,11 @@ class _ChatComposerState extends State<ChatComposer> {
                             counterText: controller.showCounter
                                 ? '${controller.characterCount}/${ComposerController.maximumLength}'
                                 : '',
-                            errorText: controller.lastError == null
+                            errorText: controller.isDraftOverByteLimit
+                                ? '메시지는 최대 ${controller.draftByteLimit}바이트까지 보낼 수 있습니다.'
+                                : controller.isDraftOverTransportLimit
+                                ? '전송할 수 있는 크기를 넘었습니다. 메시지를 나눠 보내 주세요.'
+                                : controller.lastError == null
                                 ? null
                                 : '메시지를 저장하지 못했습니다. 다시 시도해 주세요.',
                           ),

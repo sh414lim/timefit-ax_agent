@@ -105,6 +105,7 @@ final class OutboxWorker {
           failures: failures,
           nextAttemptAt: next,
           errorCode: result.errorCode,
+          failUnsentMessage: result.failUnsentMessage,
         );
         if (!applied)
           return; // Expired/cancelled/reclaimed: ignore stale result.

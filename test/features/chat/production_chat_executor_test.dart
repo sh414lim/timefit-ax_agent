@@ -9,6 +9,8 @@ import 'package:timefit_native/features/chat/application/outbox/outbox_worker.da
 import 'package:timefit_native/features/chat/application/outbox/production_chat_executor.dart';
 import 'package:timefit_native/features/chat/application/outbox/retry_policy.dart';
 import 'package:timefit_native/features/chat/application/send_message.dart';
+import 'package:timefit_native/features/chat/data/message_repository_impl.dart';
+import 'package:timefit_native/features/chat/domain/chat_message.dart';
 import 'package:timefit_native/features/chat/infrastructure/production_chat_transport.dart';
 
 const requestId = '11111111-1111-4111-8111-111111111111';
@@ -105,6 +107,64 @@ void main() {
       clock: () => now,
       isCurrentSession: () => current,
     ),
+  );
+
+  test(
+    'oversized queued message fails with its outbox before lookup',
+    () async {
+      final body = '"' * 4096;
+      final command = LocalTextCommand(
+        id: requestId,
+        conversationId: conversationId,
+        bodyText: body,
+      );
+      await (db.update(db.localMessages)
+            ..where((r) => r.localId.equals(requestId)))
+          .write(LocalMessagesCompanion(bodyText: Value(body)));
+      await (db.update(db.outboxCommands)..where((r) => r.id.equals(requestId)))
+          .write(OutboxCommandsCompanion(payloadJson: Value(command.encode())));
+      await worker().wake();
+      expect(api.lookups, 0);
+      expect(api.sends, 0);
+      final outbox = (await db.outboxDao.getAll()).single;
+      expect(outbox.state, 'failed_permanent');
+      final repository = MessageRepositoryImpl(
+        database: db,
+        showProductionOutcomes: true,
+      );
+      final message = (await repository.readCachedMessages(
+        conversationId,
+      )).single;
+      expect(message.body, body);
+      expect(message.deliveryState, MessageDeliveryState.failed);
+      expect(message.requestStatus, ChatRequestStatus.inputRejected);
+      expect(
+        await SendMessage(database: db, clock: () => now).retry(requestId),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'confirmed rejection recovered by ID retains a sent user row only',
+    () async {
+      api.result = turn('provider_rejected');
+      await worker().wake();
+      await worker().wake();
+      expect(api.lookups, 1);
+      expect(api.sends, 0);
+      final repository = MessageRepositoryImpl(
+        database: db,
+        showProductionOutcomes: true,
+      );
+      final message = (await repository.readCachedMessages(
+        conversationId,
+      )).single;
+      expect(message.clientMessageId, requestId);
+      expect(message.deliveryState, MessageDeliveryState.sent);
+      expect(message.requestStatus, ChatRequestStatus.providerRejected);
+      expect((await db.outboxDao.getAll()).single.state, 'completed');
+    },
   );
 
   test(

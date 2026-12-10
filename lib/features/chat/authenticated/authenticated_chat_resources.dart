@@ -28,9 +28,15 @@ final class AuthenticatedChatResources {
     required this.isCurrentSession,
     required this.onAuthorityChanged,
   }) {
-    repository = MessageRepositoryImpl(database: database, session: session);
+    repository = MessageRepositoryImpl(
+      database: database,
+      session: session,
+      showProductionOutcomes: true,
+    );
     composer = ComposerController(
       conversationId: grant.scope.conversationId,
+      draftByteLimit: productionChatBodyByteLimit,
+      draftFitsTransport: productionChatSendFitsFrame,
       mutationAdmission: () => usable,
       submitter: SendMessage(
         database: database,
@@ -126,6 +132,7 @@ final class AuthenticatedChatResources {
       ),
       (result) {
         if (!usable || !_foreground) return;
+        if (result.errorCode == 'production_message_invalid') return;
         if (result.errorCode == 'production_authority_changed')
           _authorityChanged();
         final available =

@@ -28,8 +28,13 @@ enum ExecutionDisposition {
 }
 
 final class CommandExecutionResult {
-  const CommandExecutionResult(this.disposition, {this.errorCode});
+  const CommandExecutionResult(
+    this.disposition, {
+    this.errorCode,
+    this.failUnsentMessage = false,
+  });
   final ExecutionDisposition disposition;
+  final bool failUnsentMessage;
 
   /// Stable, redacted code only. Never include a raw server response.
   final String? errorCode;

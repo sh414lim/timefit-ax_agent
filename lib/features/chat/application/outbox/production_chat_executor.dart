@@ -49,9 +49,7 @@ final class ProductionChatExecutor implements CommandExecutor {
       requireChatUuid(command.id);
       final payload = LocalTextCommand.decode(command.payloadJson);
       if (payload.id != command.id ||
-          payload.conversationId != scope.conversationId ||
-          payload.bodyText.trim().isEmpty ||
-          payload.bodyText.trim().length > 4096) {
+          payload.conversationId != scope.conversationId) {
         return const CommandExecutionResult(
           ExecutionDisposition.permanent,
           errorCode: 'production_message_invalid',
@@ -61,6 +59,13 @@ final class ProductionChatExecutor implements CommandExecutor {
       if (stored == null) return _deferred(_unknown);
       attempted = _blockedMarkers.contains(stored.lastErrorCode);
       if (!isCurrentSession()) return _auth(attempted);
+      if (!attempted && !isValidProductionChatBody(payload.bodyText)) {
+        return const CommandExecutionResult(
+          ExecutionDisposition.permanent,
+          errorCode: 'production_message_invalid',
+          failUnsentMessage: true,
+        );
+      }
 
       // Every wake, including after process death, resolves the original ID
       // before considering a send. An absent row is never permission to resend
@@ -176,9 +181,11 @@ final class ProductionChatExecutor implements CommandExecutor {
           ? _deferred(_pending)
           : CommandExecutionResult(
               ExecutionDisposition.completed,
-              errorCode: turn.state == 'dispatch_unknown'
-                  ? 'production_dispatch_unknown'
-                  : null,
+              errorCode: switch (turn.state) {
+                'dispatch_unknown' => 'production_dispatch_unknown',
+                'provider_rejected' => 'production_provider_rejected',
+                _ => null,
+              },
             );
     } on ProductionChatFailure catch (failure) {
       if (failure.code == 'production_authority_changed') {
