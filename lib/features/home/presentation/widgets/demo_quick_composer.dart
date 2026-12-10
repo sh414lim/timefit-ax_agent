@@ -3,8 +3,39 @@ import 'package:flutter/material.dart';
 import '../../../../app/theme/timefit_ax_visual_tokens.dart';
 import '../../../../app/theme/timefit_conversation_visual.dart';
 import '../../../../app/theme/tokens.dart';
+import '../../../../app/widgets/ax_hologram_chrome.dart';
+import '../../../../app/widgets/ax_hologram_composer.dart';
+import '../../../chat/application/composer_controller.dart';
 
 enum DemoComposerVariant { home, analysis, approval, notice, schedule }
+
+void _showAttachmentNotice(BuildContext context, {bool hologram = false}) {
+  showDialog<void>(
+    context: context,
+    builder: (dialogContext) {
+      const title = '첫 메시지를 먼저 보내 주세요';
+      const content = Text('대화가 열린 뒤 사진이나 파일을 첨부할 수 있어요.');
+      final actions = [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('확인'),
+        ),
+      ];
+      return hologram
+          ? axHologramDialog(
+              dialogContext,
+              title: title,
+              content: content,
+              actions: actions,
+            )
+          : AlertDialog(
+              title: const Text(title),
+              content: content,
+              actions: actions,
+            );
+    },
+  );
+}
 
 class DemoQuickComposer extends StatelessWidget {
   const DemoQuickComposer({
@@ -15,6 +46,8 @@ class DemoQuickComposer extends StatelessWidget {
     this.inputMaxHeight,
     this.onSend,
     this.sendEnabled = true,
+    this.hologram = false,
+    this.compactHologram = false,
     super.key,
   });
 
@@ -24,17 +57,24 @@ class DemoQuickComposer extends StatelessWidget {
   final DemoComposerVariant variant;
   final VoidCallback? onSend;
   final bool sendEnabled;
+  final bool hologram;
+  final bool compactHologram;
 
   /// A viewport bound, not a line or text-length limit. Return, selection and
   /// composing text keep the same TextField state when the keyboard changes.
   final double? inputMaxHeight;
 
-  static double minimumInputViewportHeight(BuildContext context) {
+  static double minimumInputViewportHeight(
+    BuildContext context, {
+    bool nativeType = false,
+  }) {
     final theme = Theme.of(context);
     final painter = TextPainter(
       text: TextSpan(
         text: '가Ag',
-        style: theme.useMaterial3
+        style: nativeType
+            ? TimeFitConversationVisual.of(context).editor()
+            : theme.useMaterial3
             ? theme.textTheme.bodyLarge
             : theme.textTheme.titleMedium,
       ),
@@ -50,6 +90,36 @@ class DemoQuickComposer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (hologram) {
+      return ValueListenableBuilder<TextEditingValue>(
+        valueListenable: controller,
+        builder: (context, value, _) => AxHologramComposer(
+          controller: controller,
+          focusNode: focusNode,
+          placeholder: '무엇이든 물어보세요',
+          sendTooltip: '메시지 보내기',
+          attachTooltip: '첨부 안내',
+          oneLine: compactHologram,
+          editorKey: const Key('demo-composer-input-field'),
+          sendKey: const Key('demo-composer-send'),
+          onSend:
+              sendEnabled &&
+                  value.text.trim().isNotEmpty &&
+                  ComposerController.characterCountOf(value.text) <=
+                      ComposerController.maximumLength
+              ? onSend
+              : null,
+          accessories: [
+            if (ComposerController.characterCountOf(value.text) >
+                ComposerController.maximumLength)
+              const Text(
+                '메시지는 ${ComposerController.maximumLength}자까지 보낼 수 있어요.',
+              ),
+          ],
+          onAttach: () => _showAttachmentNotice(context, hologram: true),
+        ),
+      );
+    }
     final tokens = TimeFitAxVisualTokens.of(context);
     final visual = TimeFitConversationVisual.of(context);
     final bool expandedSource = MediaQuery.sizeOf(context).width >= 900;
@@ -118,30 +188,16 @@ class DemoQuickComposer extends StatelessWidget {
     );
     if (onSend != null) {
       return Material(
-        color: TimeFitAxVisualTokens.chatChromeOf(context),
+        color: visual.fill,
         borderRadius: BorderRadius.circular(24),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               IconButton(
                 tooltip: '첨부 안내',
-                onPressed: () {
-                  showDialog<void>(
-                    context: context,
-                    builder: (dialogContext) => AlertDialog(
-                      title: const Text('첫 메시지를 먼저 보내 주세요'),
-                      content: const Text('대화가 열린 뒤 사진이나 파일을 첨부할 수 있어요.'),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(dialogContext).pop(),
-                          child: const Text('확인'),
-                        ),
-                      ],
-                    ),
-                  );
-                },
+                onPressed: () => _showAttachmentNotice(context),
                 icon: const Icon(Icons.attach_file_rounded),
               ),
               Expanded(

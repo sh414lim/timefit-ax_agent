@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../app/theme/timefit_conversation_visual.dart';
+import '../../../../app/widgets/ax_hologram_composer.dart';
 import '../../application/composer_controller.dart';
 import 'attachment_chip.dart';
 
@@ -17,6 +18,7 @@ class ChatComposer extends StatefulWidget {
     this.compactKeyboardLayout = false,
     this.savesLocallyOnly = false,
     this.axBranding = false,
+    this.hologram = false,
     super.key,
   });
 
@@ -28,6 +30,7 @@ class ChatComposer extends StatefulWidget {
   final bool compactKeyboardLayout;
   final bool savesLocallyOnly;
   final bool axBranding;
+  final bool hologram;
 
   @override
   State<ChatComposer> createState() => _ChatComposerState();
@@ -120,6 +123,13 @@ class _ChatComposerState extends State<ChatComposer> {
   @override
   Widget build(BuildContext context) {
     final ComposerController controller = widget.controller;
+    final String? inputError = controller.isDraftOverByteLimit
+        ? '메시지는 최대 ${controller.draftByteLimit}바이트까지 보낼 수 있습니다.'
+        : controller.isDraftOverTransportLimit
+        ? '전송할 수 있는 크기를 넘었습니다. 메시지를 나눠 보내 주세요.'
+        : controller.lastError == null
+        ? null
+        : '메시지를 저장하지 못했습니다. 다시 시도해 주세요.';
     final MediaQueryData mediaQuery = MediaQuery.of(context);
     // A five-line field cannot fit between the app chrome and the landscape
     // software keyboard on compact phones. Keep the draft intact and let the
@@ -156,6 +166,84 @@ class _ChatComposerState extends State<ChatComposer> {
         (attachment) => attachment.state != ComposerAttachmentState.failed,
       ),
     ];
+    final attachmentRows = <Widget>[
+      if (widget.onRemoveQueuedAttachment != null &&
+          controller.attachments.any(
+            (attachment) => attachment.state == ComposerAttachmentState.queued,
+          )) ...[
+        const Text(
+          '이 기기에 저장됨 · 서버 미업로드',
+          key: ValueKey<String>('local-attachment-status'),
+        ),
+        const SizedBox(height: 6),
+      ],
+      if (visibleAttachments.isNotEmpty) ...[
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final attachment in visibleAttachments)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ComposerAttachmentChip(
+                    attachment: attachment,
+                    hologram: widget.hologram,
+                    onOpen: widget.onOpenAttachment == null
+                        ? null
+                        : () => widget.onOpenAttachment!(attachment.localId),
+                    onRemoveFailed: () =>
+                        unawaited(_removeFailedAttachment(attachment.localId)),
+                    onRemoveQueued:
+                        widget.onRemoveQueuedAttachment == null ||
+                            controller.isAttachmentDraftMutating
+                        ? null
+                        : () => unawaited(
+                            _removeQueuedAttachment(attachment.localId),
+                          ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
+    ];
+    if (widget.hologram) {
+      return SafeArea(
+        top: false,
+        child: AxHologramComposer(
+          controller: _textController,
+          focusNode: _focusNode,
+          placeholder: '메시지 입력',
+          sendTooltip: controller.isSubmitting
+              ? '메시지 저장 중'
+              : widget.savesLocallyOnly
+              ? '메시지 저장'
+              : '메시지 보내기',
+          onSend: controller.canSubmit && !widget.isSelectingAttachments
+              ? _submit
+              : null,
+          onAttach: widget.onAddAttachment,
+          attachmentPending: widget.isSelectingAttachments,
+          sending: controller.isSubmitting,
+          oneLine: useCompactInput,
+          onChanged: controller.updateDraft,
+          formatters: const [
+            _RuneLengthLimitingFormatter(ComposerController.maximumLength),
+          ],
+          accessories: [
+            ...attachmentRows,
+            if (controller.showCounter)
+              Text(
+                '${controller.characterCount}/${ComposerController.maximumLength}',
+                textAlign: TextAlign.end,
+              ),
+            if (inputError != null)
+              Semantics(liveRegion: true, child: Text(inputError)),
+          ],
+        ),
+      );
+    }
     return SafeArea(
       top: false,
       child: Material(
@@ -167,7 +255,7 @@ class _ChatComposerState extends State<ChatComposer> {
             widget.axBranding ? 16 : 12,
             useCompactInput ? 4 : 8,
             widget.axBranding ? 16 : 8,
-            useCompactInput ? 4 : 8,
+            useCompactInput && !widget.axBranding ? 4 : 8,
           ),
           child: Material(
             color: widget.axBranding ? visual.fill : Colors.transparent,
@@ -176,51 +264,7 @@ class _ChatComposerState extends State<ChatComposer> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                if (widget.onRemoveQueuedAttachment != null &&
-                    controller.attachments.any(
-                      (ComposerAttachment attachment) =>
-                          attachment.state == ComposerAttachmentState.queued,
-                    )) ...<Widget>[
-                  const Text(
-                    '이 기기에 저장됨 · 서버 미업로드',
-                    key: ValueKey<String>('local-attachment-status'),
-                  ),
-                  const SizedBox(height: 6),
-                ],
-                if (controller.attachments.isNotEmpty) ...<Widget>[
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: <Widget>[
-                        for (final attachment in visibleAttachments)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ComposerAttachmentChip(
-                              attachment: attachment,
-                              onOpen: widget.onOpenAttachment == null
-                                  ? null
-                                  : () => widget.onOpenAttachment!(
-                                      attachment.localId,
-                                    ),
-                              onRemoveFailed: () => unawaited(
-                                _removeFailedAttachment(attachment.localId),
-                              ),
-                              onRemoveQueued:
-                                  widget.onRemoveQueuedAttachment == null ||
-                                      controller.isAttachmentDraftMutating
-                                  ? null
-                                  : () => unawaited(
-                                      _removeQueuedAttachment(
-                                        attachment.localId,
-                                      ),
-                                    ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
+                ...attachmentRows,
                 Row(
                   key: const ValueKey<String>('composer-input-row'),
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -300,13 +344,7 @@ class _ChatComposerState extends State<ChatComposer> {
                             counterText: controller.showCounter
                                 ? '${controller.characterCount}/${ComposerController.maximumLength}'
                                 : '',
-                            errorText: controller.isDraftOverByteLimit
-                                ? '메시지는 최대 ${controller.draftByteLimit}바이트까지 보낼 수 있습니다.'
-                                : controller.isDraftOverTransportLimit
-                                ? '전송할 수 있는 크기를 넘었습니다. 메시지를 나눠 보내 주세요.'
-                                : controller.lastError == null
-                                ? null
-                                : '메시지를 저장하지 못했습니다. 다시 시도해 주세요.',
+                            errorText: inputError,
                           ),
                         ),
                       ),

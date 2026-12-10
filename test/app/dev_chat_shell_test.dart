@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timefit_native/app/app.dart';
 import 'package:timefit_native/app/dev_chat_shell.dart';
+import 'package:timefit_native/app/widgets/ax_hologram_chrome.dart';
 import 'package:timefit_native/core/database/app_database.dart';
 import 'package:timefit_native/features/attachments/application/attachment_picker.dart';
 import 'package:timefit_native/features/attachments/domain/attachment_policy.dart';
@@ -33,6 +34,106 @@ Future<void> _createConversationFromHome(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'staging IME ticks resize composer without recreating navigator pages',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(384, 856);
+      addTearDown(tester.view.reset);
+      final root = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('timefit-staging-ime-'),
+      ))!;
+      addTearDown(() => root.delete(recursive: true));
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(pathProvider, (_) async => root.path);
+      addTearDown(() => messenger.setMockMethodCallHandler(pathProvider, null));
+      var disposed = false;
+      await tester.pumpWidget(
+        TimeFitApp(
+          environment: AppEnvironment.staging,
+          stagingDisposalObserver: (done) =>
+              done.whenComplete(() => disposed = true),
+        ),
+      );
+      Future<void> tap(Finder finder) async {
+        await _pumpUntilFinder(tester, finder);
+        await tester.tap(finder);
+        await _settleFileIo(tester);
+        await tester.pumpAndSettle();
+      }
+
+      Navigator axNavigator() => tester
+          .widgetList<Navigator>(find.byType(Navigator))
+          .singleWhere(
+            (nav) => nav.pages.any((page) => page.name == 'ax-compose'),
+          );
+      List<Key?> pageKeys(Navigator nav) =>
+          nav.pages.map((page) => page.key).toList();
+      Future<void> inset(double amount) async {
+        tester.view.viewInsets = FakeViewPadding(bottom: amount);
+        await tester.pump();
+      }
+
+      try {
+        await tap(find.byTooltip('채팅 목록'));
+        await tap(find.byTooltip('새 채팅'));
+        await tester.enterText(find.byType(TextField), '기존 방을 만드는 예시');
+        await tester.pump();
+        await tap(find.byTooltip('메시지 보내기'));
+        await _pumpUntilFinder(tester, find.text('새 대화'));
+        await tester.enterText(find.byType(TextField), 'IME 동작 검증 초안');
+        await inset(400);
+        final normal = axNavigator();
+        final keys = pageKeys(normal);
+        final route = ModalRoute.of(tester.element(find.byType(ChatScreen)));
+        final button = find.byTooltip('메시지 저장');
+        final bottom = tester.getBottomRight(button).dy;
+        final samePolicyRebuilds = <double>[];
+        for (final tick in [410.0, 425.0, 445.0]) {
+          await inset(tick);
+          if (!identical(axNavigator(), normal)) samePolicyRebuilds.add(tick);
+          expect(pageKeys(axNavigator()), keys);
+          expect(find.text('IME 동작 검증 초안'), findsOneWidget);
+        }
+        expect(tester.getBottomRight(button).dy, lessThan(bottom - 25));
+
+        await inset(470);
+        final compact = axNavigator();
+        expect(
+          compact,
+          isNot(same(normal)),
+          reason: 'crossed compact threshold',
+        );
+        expect(pageKeys(compact), keys);
+        expect(
+          ModalRoute.of(tester.element(find.byType(ChatScreen))),
+          same(route),
+        );
+        for (final tick in [480.0, 495.0, 510.0]) {
+          await inset(tick);
+          if (!identical(axNavigator(), compact)) samePolicyRebuilds.add(tick);
+        }
+        expect(samePolicyRebuilds, isEmpty);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('새 대화'), findsOneWidget);
+        expect(find.text('IME 동작 검증 초안'), findsOneWidget);
+        await inset(0);
+        await tester.binding.handlePopRoute();
+        await _settleFileIo(tester);
+        await tester.pumpAndSettle();
+        await tap(find.byType(ConversationListRow));
+        expect(find.text('IME 동작 검증 초안'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _pumpUntil(tester, () => disposed);
+      }
+    },
+  );
+
   testWidgets(
     'staging uses distinct file storage, never enables personal AX, reopens same room',
     (WidgetTester tester) async {
@@ -62,12 +163,17 @@ void main() {
             },
           ),
         );
-        await _pumpUntilFinder(tester, find.byTooltip('메뉴 샘플'));
+        await _pumpUntilFinder(tester, find.byTooltip('채팅 목록'));
         final shell = tester.widget<DevChatShell>(find.byType(DevChatShell));
         expect(shell.personalChatOptIn, isFalse);
         expect(shell.personalChatApi, isNull);
         expect(find.textContaining('Mac 서버 연결'), findsNothing);
-        expect(find.text('스테이징 로컬 모드 · 로그인/서버 연결 없음'), findsOneWidget);
+        final environment = find.byType(AxHologramEnvironment);
+        expect(environment, findsOneWidget);
+        expect(
+          tester.widget<AxHologramEnvironment>(environment).staging,
+          isTrue,
+        );
       }
 
       Future<void> close() async {
@@ -78,13 +184,15 @@ void main() {
       await mount();
       const question = 'synthetic staging local chat';
       await tester.enterText(find.byType(TextField), question);
+      await tester.pump();
       await tester.tap(find.byTooltip('메시지 보내기'));
       final transcript = find.descendant(
         of: find.byType(ChatScreen),
         matching: find.text(question),
       );
       await _pumpUntilFinder(tester, transcript);
-      expect(find.text('서버 미연결 · 이 기기에 대기 중'), findsOneWidget);
+      expect(find.text('전송 대기 중'), findsOneWidget);
+      expect(find.byType(AxHologramEnvironment), findsOneWidget);
       expect(find.textContaining('Mac 서버 연결'), findsNothing);
       await close();
 
@@ -128,7 +236,7 @@ void main() {
       });
 
       await mount();
-      await tester.tap(find.byTooltip('메뉴 샘플'));
+      await tester.tap(find.byTooltip('채팅 목록'));
       await _settleFileIo(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byType(ConversationListRow));

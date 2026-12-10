@@ -194,6 +194,36 @@ void main() {
     expect(find.byType(HtmlElementView), findsNothing);
   });
 
+  testWidgets('AX image preview uses a recognizable title and retry action', (
+    WidgetTester tester,
+  ) async {
+    const name = 'image_picker_17244C6E-E8B8-4661-B151-D29C279730C8.png';
+    await tester.runAsync(
+      () => persist(bytes: _png, contentType: 'image/png', displayName: name),
+    );
+    final subject = controller();
+    await tester.runAsync(subject.load);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DevLocalAttachmentPreviewScreen(
+          controller: subject,
+          autoLoad: false,
+          hologramStaging: true,
+          imageRenderer: (_, _, _) => const Text('검수 이미지'),
+        ),
+      ),
+    );
+
+    expect(find.text('이미지 미리보기'), findsOneWidget);
+    expect(find.text(name), findsNothing);
+    expect(find.text('검수 이미지'), findsOneWidget);
+
+    subject.reportRenderFailure();
+    await tester.pump();
+    expect(find.text('로컬 첨부 파일을 읽을 수 없습니다.'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '다시 시도'), findsOneWidget);
+  });
+
   testWidgets(
     'long filename preview keeps close and content operable at 320dp 200 percent',
     (WidgetTester tester) async {
@@ -450,51 +480,59 @@ void main() {
     );
   });
 
-  test(
-    'relocated dev namespace resolves UUID and migrates only its URI',
-    () async {
+  for (final namespace in ['dev-local-chat-v1', 'staging-local-chat-v1']) {
+    test(
+      'relocated $namespace resolves UUID and migrates only its URI',
+      () async {
+        final Directory container = await Directory(
+          '${sandbox.path}/current/timefit-native/$namespace/attachments',
+        ).create(recursive: true);
+        root = Directory(await container.resolveSymbolicLinks());
+        final File current = File('${root.path}/$_localId');
+        await current.writeAsBytes(_pdf);
+        final File old = File(
+          '${sandbox.path}/old/timefit-native/$namespace/attachments/$_localId',
+        );
+        await database
+            .into(database.localAttachments)
+            .insert(
+              LocalAttachmentsCompanion.insert(
+                localId: _localId,
+                conversationId: 'conversation',
+                clientMessageId: 'draft',
+                localFileUri: Value(old.uri.toString()),
+                displayName: const Value('relocated.pdf'),
+                contentType: 'application/pdf',
+                bytesTotal: Value(_pdf.length),
+                sha256: sha256.convert(_pdf).toString(),
+              ),
+            );
+        final beforeMessages = await database.messageDao.getAll();
+        final beforeOutbox = await database.outboxDao.getAll();
+        final subject = controller();
+        addTearDown(subject.dispose);
+
+        await subject.load();
+
+        expect(subject.state, isA<DevLocalPreviewReady>());
+        final LocalAttachment migrated = await database
+            .select(database.localAttachments)
+            .getSingle();
+        expect(migrated.localFileUri, current.uri.toString());
+        expect(await database.messageDao.getAll(), beforeMessages);
+        expect(await database.outboxDao.getAll(), beforeOutbox);
+      },
+    );
+  }
+
+  for (final oldParent in [
+    'outside',
+    'old/timefit-native/staging-local-chat-v1/attachments',
+  ]) {
+    test('relocation rejects $oldParent with the same UUID', () async {
       final File current = File('${root.path}/$_localId');
       await current.writeAsBytes(_pdf);
-      final File old = File(
-        '${sandbox.path}/old/timefit-native/dev-local-chat-v1/attachments/$_localId',
-      );
-      await database
-          .into(database.localAttachments)
-          .insert(
-            LocalAttachmentsCompanion.insert(
-              localId: _localId,
-              conversationId: 'conversation',
-              clientMessageId: 'draft',
-              localFileUri: Value(old.uri.toString()),
-              displayName: const Value('relocated.pdf'),
-              contentType: 'application/pdf',
-              bytesTotal: Value(_pdf.length),
-              sha256: sha256.convert(_pdf).toString(),
-            ),
-          );
-      final beforeMessages = await database.messageDao.getAll();
-      final beforeOutbox = await database.outboxDao.getAll();
-      final subject = controller();
-      addTearDown(subject.dispose);
-
-      await subject.load();
-
-      expect(subject.state, isA<DevLocalPreviewReady>());
-      final LocalAttachment migrated = await database
-          .select(database.localAttachments)
-          .getSingle();
-      expect(migrated.localFileUri, current.uri.toString());
-      expect(await database.messageDao.getAll(), beforeMessages);
-      expect(await database.outboxDao.getAll(), beforeOutbox);
-    },
-  );
-
-  test(
-    'relocation rejects an arbitrary old parent with the same UUID',
-    () async {
-      final File current = File('${root.path}/$_localId');
-      await current.writeAsBytes(_pdf);
-      final File untrusted = File('${sandbox.path}/outside/$_localId');
+      final File untrusted = File('${sandbox.path}/$oldParent/$_localId');
       await database
           .into(database.localAttachments)
           .insert(
@@ -522,8 +560,8 @@ void main() {
             .localFileUri,
         untrusted.uri.toString(),
       );
-    },
-  );
+    });
+  }
 
   testWidgets('late native PDF open is fenced and closed after dispose', (
     tester,

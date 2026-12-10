@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../../../../app/theme/ax_hologram_style.dart';
 import '../../../../app/theme/timefit_conversation_visual.dart';
 import '../../../home/presentation/widgets/brand_asset_slot.dart';
 import '../../domain/chat_message.dart';
+import 'ax_reply_progress.dart';
+import 'ax_thinking_bubble.dart';
 import 'delivery_badge.dart';
 
 class MessageBubble extends StatelessWidget {
@@ -12,11 +16,15 @@ class MessageBubble extends StatelessWidget {
     required this.message,
     this.onRetry,
     this.axBranding = false,
+    this.hologram = false,
+    this.requestStage,
     super.key,
   });
 
   final ChatMessage message;
   final bool axBranding;
+  final bool hologram;
+  final AxRequestStage? requestStage;
   final Future<bool> Function(String clientMessageId)? onRetry;
 
   @override
@@ -28,6 +36,7 @@ class MessageBubble extends StatelessWidget {
       ChatRequestStatus.dispatchUnknown => '답변 결과를 확인할 수 없어요.',
       null => null,
     };
+    if (hologram) return _buildHologram(context, requestLabel);
     final bool canRetry =
         message.isMine &&
         message.deliveryState == MessageDeliveryState.failed &&
@@ -150,6 +159,136 @@ class MessageBubble extends StatelessWidget {
                 Flexible(child: content),
               ],
             ),
+    );
+  }
+
+  Widget _buildHologram(BuildContext context, String? requestLabel) {
+    final style = AxHologramStyle.of(context);
+    if (!message.isMine) {
+      return AxReplyLayout(
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            gradient: _AnswerGradient(
+              style.tone(0xFFEDF4FF, 0xFF20304F),
+              style.fill,
+            ),
+            border: Border.all(color: style.line),
+            borderRadius: const BorderRadiusDirectional.only(
+              topStart: Radius.circular(5),
+              topEnd: Radius.circular(19),
+              bottomStart: Radius.circular(19),
+              bottomEnd: Radius.circular(19),
+            ),
+          ),
+          child: Text(message.body, style: style.type(14, 22)),
+        ),
+      );
+    }
+    final bool failure = switch (message.requestStatus) {
+      ChatRequestStatus.inputRejected ||
+      ChatRequestStatus.providerRejected => true,
+      null => requestStage == AxRequestStage.failed,
+      _ => false,
+    };
+    final bool received = switch (requestStage) {
+      AxRequestStage.accepted ||
+      AxRequestStage.providerStarted ||
+      AxRequestStage.completed ||
+      AxRequestStage.uncertain => true,
+      _ => message.deliveryState == MessageDeliveryState.sent,
+    };
+    final bool unknown =
+        !received &&
+        !failure &&
+        (requestStage == AxRequestStage.deliveryUnknown ||
+            message.deliveryState == MessageDeliveryState.failed);
+    final String label =
+        requestLabel ??
+        (received
+            ? '전송됨'
+            : failure
+            ? '전송 실패'
+            : unknown
+            ? '전송 확인 필요'
+            : DeliveryBadge(state: message.deliveryState).label);
+    final Color labelColor = failure
+        ? style.failureText
+        : unknown || message.requestStatus == ChatRequestStatus.dispatchUnknown
+        ? style.warningText
+        : style.muted;
+    return Semantics(
+      liveRegion: requestLabel != null || !received,
+      label: '내 메시지, ${message.body}, $label',
+      excludeSemantics: true,
+      child: Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: FractionallySizedBox(
+          widthFactor: .88,
+          alignment: AlignmentDirectional.centerEnd,
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: IntrinsicWidth(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    key: const Key('ax-user-bubble'),
+                    decoration: BoxDecoration(
+                      color: style.selection,
+                      borderRadius: const BorderRadiusDirectional.only(
+                        topStart: Radius.circular(19),
+                        topEnd: Radius.circular(19),
+                        bottomStart: Radius.circular(19),
+                        bottomEnd: Radius.circular(5),
+                      ),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 15,
+                      vertical: 12,
+                    ),
+                    child: Text(
+                      message.body,
+                      // Flutter's glyph advances are slightly tighter than
+                      // Chromium's for this size and weight of Pretendard.
+                      style: style.type(15, 23, weight: 600, tracking: -.1),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(2, 5, 2, 0),
+                    child: Text(
+                      label,
+                      style: style.type(12, 22, color: labelColor),
+                      textAlign: TextAlign.end,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AnswerGradient extends LinearGradient {
+  _AnswerGradient(Color highlight, Color fill)
+    : super(colors: [highlight, fill], stops: const [0, .82]);
+
+  @override
+  Shader createShader(Rect rect, {TextDirection? textDirection}) {
+    // Project the box onto the 154° gradient direction so the lighting
+    // keeps its angle when a wrapped reply changes the height.
+    const direction = Offset(.438371, .898794);
+    final half = (direction.dx * rect.width + direction.dy * rect.height) / 2;
+    final shift = direction * half;
+    return ui.Gradient.linear(
+      rect.center - shift,
+      rect.center + shift,
+      colors,
+      stops,
     );
   }
 }

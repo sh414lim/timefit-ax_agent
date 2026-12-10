@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timefit_native/app/widgets/ax_hologram_composer.dart';
 import 'package:timefit_native/core/database/app_database.dart';
 import 'package:timefit_native/core/database/local_repository_session.dart';
 import 'package:timefit_native/features/chat/application/composer_controller.dart';
@@ -101,6 +102,42 @@ void main() {
     expect(_sendButton(tester).onPressed, isNull);
     await tester.tap(find.widgetWithIcon(IconButton, Icons.send));
     await tester.pump();
+    expect(submitter.submitCalls, 0);
+  });
+
+  testWidgets('hologram composer surfaces both send limits', (tester) async {
+    final submitter = _FakeSubmitter();
+    final controller = ComposerController(
+      conversationId: 'conversation',
+      submitter: submitter,
+      draftByteLimit: productionChatBodyByteLimit,
+      draftFitsTransport: productionChatSendFitsFrame,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChatComposer(controller: controller, hologram: true),
+        ),
+      ),
+    );
+
+    final composer = find.byType(AxHologramComposer);
+    final field = find.byType(TextField);
+    final exact = '${'가' * 1364}\n나';
+    for (final (draft, message) in [
+      ('${exact}x', '메시지는 최대 4096바이트까지 보낼 수 있습니다.'),
+      ('"' * 4096, '전송할 수 있는 크기를 넘었습니다. 메시지를 나눠 보내 주세요.'),
+    ]) {
+      await tester.enterText(field, draft);
+      await tester.pump();
+      expect(controller.draft, draft);
+      expect(find.text(message), findsOneWidget);
+      expect(tester.widget<AxHologramComposer>(composer).onSend, isNull);
+    }
+    await tester.enterText(field, exact);
+    await tester.pump();
+    expect(tester.widget<AxHologramComposer>(composer).onSend, isNotNull);
     expect(submitter.submitCalls, 0);
   });
 

@@ -76,6 +76,15 @@ ORDER BY local_updated_at DESC, c.rowid DESC
   Stream<List<ConversationSummary>> watchArchivedConversations() =>
       _session.watch(() => _byStatus('archived').watch());
 
+  Stream<String?> watchTitle(String conversationId) => _session.watch(
+    () =>
+        (_database.select(_database.localConversations)
+              ..where((row) => row.id.equals(conversationId)))
+            .watchSingleOrNull()
+            .map((row) => row?.title)
+            .distinct(),
+  );
+
   @override
   Future<List<ConversationSummary>> refreshConversations() =>
       Future.error(StateError('remote_refresh_unavailable_in_dev_local_mode'));

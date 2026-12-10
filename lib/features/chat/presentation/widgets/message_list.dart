@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 
+import '../../../../app/theme/ax_hologram_style.dart';
 import '../../../../app/theme/timefit_conversation_visual.dart';
 
 import '../../../home/presentation/widgets/timefit_loading_mark.dart';
 import '../../application/history_controller.dart';
 import '../../domain/chat_message.dart';
+import 'ax_reply_progress.dart';
+import 'ax_thinking_bubble.dart';
 import 'message_bubble.dart';
 
 class MessageList extends StatefulWidget {
@@ -17,11 +20,17 @@ class MessageList extends StatefulWidget {
     this.onTopDistance,
     this.onHistoryRetry,
     this.axBranding = false,
+    this.hologram = false,
+    this.requestProgress,
+    this.onCheckRequestStatus,
     super.key,
   });
 
   final List<ChatMessage> messages;
   final bool axBranding;
+  final bool hologram;
+  final AxRequestProgress? requestProgress;
+  final Future<bool> Function(AxRequestProgress)? onCheckRequestStatus;
   final ScrollController? scrollController;
   final Future<bool> Function(String clientMessageId)? onRetry;
   final HistoryState? historyState;
@@ -59,6 +68,11 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
         !identical(widget.messages, oldWidget.messages) &&
         widget.messages.isNotEmpty;
     final bool historyChanged = widget.historyState != oldWidget.historyState;
+    final bool progressChanged =
+        widget.requestProgress?.revision !=
+            oldWidget.requestProgress?.revision ||
+        widget.requestProgress?.requestId !=
+            oldWidget.requestProgress?.requestId;
     if (!messagesChanged && !historyChanged) {
       return;
     }
@@ -100,7 +114,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       if (anchor != null) {
         _restoreAnchor(anchor);
       }
-      if (appended && allowAutoScroll) {
+      if ((appended || progressChanged) && allowAutoScroll) {
         _jumpToLatest();
       } else if (appended) {
         setState(() => _showNewMessages = true);
@@ -191,6 +205,10 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final hologram = widget.hologram;
+    final double pad = hologram
+        ? AxHologramStyle.pagePadding(MediaQuery.sizeOf(context).width)
+        : 16;
     return Stack(
       children: <Widget>[
         NotificationListener<UserScrollNotification>(
@@ -202,19 +220,49 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
             key: const ValueKey<String>('message-timeline'),
             controller: _controller,
             padding: EdgeInsets.fromLTRB(
-              16,
-              widget.historyState == null ? 12 : 56,
-              16,
-              88,
+              pad,
+              widget.historyState == null
+                  ? hologram
+                        ? 16
+                        : 12
+                  : 56,
+              pad,
+              hologram ? 18 : 88,
             ),
             itemCount: widget.messages.length,
             itemBuilder: (BuildContext context, int index) {
               final ChatMessage message = widget.messages[index];
+              final progress = widget.requestProgress;
+              final AxRequestProgress? matching =
+                  progress != null &&
+                      message.isMine &&
+                      message.clientMessageId == progress.requestId &&
+                      (progress.hasReceipt ||
+                          message.deliveryState != MessageDeliveryState.sent)
+                  ? progress
+                  : null;
+              final AxRequestStage? stage =
+                  matching?.stage ??
+                  (message.isMine &&
+                          message.deliveryState == MessageDeliveryState.failed
+                      ? AxRequestStage.deliveryUnknown
+                      : null);
+              final canCheck =
+                  matching != null && widget.onCheckRequestStatus != null;
+              final canRetry =
+                  matching?.safeToRetry == true &&
+                  message.deliveryState == MessageDeliveryState.failed &&
+                  widget.onRetry != null;
+              final previous = index == 0 ? null : widget.messages[index - 1];
               final bool showDate =
-                  index == 0 ||
+                  previous == null ||
                   !_sameDay(
-                    widget.messages[index - 1].displayedAt,
-                    message.displayedAt,
+                    hologram
+                        ? previous.displayedAt.toLocal()
+                        : previous.displayedAt,
+                    hologram
+                        ? message.displayedAt.toLocal()
+                        : message.displayedAt,
                   );
               return Column(
                 key: _messageKeys.putIfAbsent(
@@ -222,16 +270,40 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
                   GlobalKey.new,
                 ),
                 children: <Widget>[
+                  if (hologram && index != 0)
+                    SizedBox(
+                      height: !showDate && !message.isMine && previous.isMine
+                          ? 17
+                          : 20,
+                    ),
                   if (showDate)
                     _DateDivider(
                       date: message.displayedAt,
                       branded: widget.axBranding,
+                      hologram: hologram,
                     ),
                   MessageBubble(
                     message: message,
                     onRetry: widget.onRetry,
                     axBranding: widget.axBranding,
+                    hologram: hologram,
+                    requestStage: matching?.stage,
                   ),
+                  if (hologram &&
+                      stage != null &&
+                      stage != AxRequestStage.completed) ...[
+                    const SizedBox(height: 17),
+                    AxReplyProgress(
+                      key: ValueKey((message.clientMessageId, stage)),
+                      stage: stage,
+                      onCheckStatus: canCheck
+                          ? () => widget.onCheckRequestStatus!(matching)
+                          : null,
+                      onRetry: canRetry
+                          ? () => widget.onRetry!(message.clientMessageId)
+                          : null,
+                    ),
+                  ],
                 ],
               );
             },
@@ -334,13 +406,35 @@ class _VisibleAnchor {
 }
 
 class _DateDivider extends StatelessWidget {
-  const _DateDivider({required this.date, required this.branded});
+  const _DateDivider({
+    required this.date,
+    required this.branded,
+    required this.hologram,
+  });
 
   final DateTime date;
   final bool branded;
+  final bool hologram;
 
   @override
   Widget build(BuildContext context) {
+    if (hologram) {
+      final style = AxHologramStyle.of(context);
+      final local = date.toLocal();
+      final now = DateTime.now();
+      final label = DateUtils.isSameDay(local, now)
+          ? '오늘'
+          : '${local.month}.${local.day.toString().padLeft(2, '0')}';
+      return Semantics(
+        header: true,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 20),
+          child: Center(
+            child: Text(label, style: style.type(12, 22, color: style.muted)),
+          ),
+        ),
+      );
+    }
     final String label = '${date.year}년 ${date.month}월 ${date.day}일';
     if (branded) {
       final visual = TimeFitConversationVisual.of(context);

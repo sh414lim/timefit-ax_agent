@@ -33,7 +33,7 @@ void runTimeFitApp(
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
-      themeMode: ThemeMode.system,
+      themeMode: environment.isRunnable ? ThemeMode.dark : ThemeMode.system,
       home: BootstrapFailureScreen(onRetry: retry),
     );
   };
