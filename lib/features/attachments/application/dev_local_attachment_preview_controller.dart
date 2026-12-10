@@ -79,7 +79,7 @@ final class PrivateCopyPreviewFileReader implements DevLocalPreviewFileReader {
     }
     final String currentTarget = path.join(root, expectedId);
     if (persistedTarget != currentTarget &&
-        !_isRelocatableDevPrivateCopy(persistedTarget, expectedId)) {
+        !_isRelocatablePrivateCopy(persistedTarget, root)) {
       throw const DevLocalPreviewFileException(DevLocalPreviewError.readFailed);
     }
     final File file = File(currentTarget);
@@ -106,22 +106,15 @@ final class PrivateCopyPreviewFileReader implements DevLocalPreviewFileReader {
     return file;
   }
 
-  bool _isRelocatableDevPrivateCopy(String target, String localId) {
-    final List<String> components = path.split(target);
-    const List<String> namespace = <String>[
-      'timefit-native',
-      'dev-local-chat-v1',
-      'attachments',
-    ];
-    if (components.length < namespace.length + 1 ||
-        components.last != localId) {
+  bool _isRelocatablePrivateCopy(String target, String root) {
+    final String namespace = path.basename(path.dirname(root));
+    if (namespace != 'dev-local-chat-v1' &&
+        namespace != 'staging-local-chat-v1') {
       return false;
     }
-    final int start = components.length - namespace.length - 1;
-    for (int index = 0; index < namespace.length; index += 1) {
-      if (components[start + index] != namespace[index]) return false;
-    }
-    return true;
+    final String suffix = path.join('timefit-native', namespace, 'attachments');
+    final String boundary = '${path.separator}$suffix';
+    return root.endsWith(boundary) && path.dirname(target).endsWith(boundary);
   }
 }
 

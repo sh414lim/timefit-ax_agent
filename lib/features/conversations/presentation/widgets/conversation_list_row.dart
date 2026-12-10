@@ -143,11 +143,13 @@ class ConversationListRow extends StatelessWidget {
     final style = AxHologramStyle.of(context);
     final panel = Semantics(
       button: true,
+      selected: selected ? true : null,
       label: semanticLabel,
       excludeSemantics: true,
       child: InkWell(
         onTap: onTap,
         child: Container(
+          color: selected ? style.selection : null,
           constraints: const BoxConstraints(minHeight: 75),
           padding: const EdgeInsets.symmetric(vertical: 9),
           child: Row(
@@ -219,4 +221,21 @@ class ConversationListRow extends StatelessWidget {
             ),
     );
   }
+}
+
+String formatAxConversationDate(DateTime updatedAt, DateTime now) {
+  final updated = updatedAt.toLocal();
+  final today = now.toLocal();
+  String pair(int value) => value.toString().padLeft(2, '0');
+  if (DateUtils.isSameDay(updated, today)) {
+    return '${pair(updated.hour)}:${pair(updated.minute)}';
+  }
+  if (DateUtils.isSameDay(
+    updated,
+    DateTime(today.year, today.month, today.day - 1),
+  )) {
+    return '어제';
+  }
+  final date = '${pair(updated.month)}.${pair(updated.day)}';
+  return updated.year == today.year ? date : '${updated.year}.$date';
 }

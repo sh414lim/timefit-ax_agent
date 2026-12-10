@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Mobile chat palette. Business previews and the split view keep their own
-/// visual tokens.
+/// The page surface and controls shared by the TimeFit AX chat experience.
 class AxHologramStyle {
   AxHologramStyle.of(BuildContext context)
     : dark = Theme.of(context).brightness == Brightness.dark;
@@ -43,4 +42,69 @@ class AxHologramStyle {
     letterSpacing: tracking,
     color: color ?? ink,
   );
+
+  ThemeData theme(ThemeData base) {
+    final fieldShape = BorderRadius.circular(15);
+    final overlayShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(23),
+    );
+    return base.copyWith(
+      colorScheme: base.colorScheme.copyWith(
+        primary: accent,
+        onPrimary: onAccent,
+        surface: canvas,
+        onSurface: ink,
+        onSurfaceVariant: muted,
+        surfaceTint: Colors.transparent,
+        outline: line,
+      ),
+      scaffoldBackgroundColor: canvas,
+      canvasColor: canvas,
+      dividerColor: line,
+      textTheme: base.textTheme.apply(
+        fontFamily: 'AxPretendard',
+        bodyColor: ink,
+        displayColor: ink,
+      ),
+      dialogTheme: base.dialogTheme.copyWith(
+        backgroundColor: canvas,
+        surfaceTintColor: Colors.transparent,
+        shape: overlayShape,
+        titleTextStyle: type(18, 24, weight: 700),
+        contentTextStyle: type(14, 20, color: muted),
+      ),
+      bottomSheetTheme: base.bottomSheetTheme.copyWith(
+        backgroundColor: canvas,
+        modalBackgroundColor: canvas,
+        surfaceTintColor: Colors.transparent,
+        shape: overlayShape,
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: accent,
+          foregroundColor: onAccent,
+          minimumSize: const Size(44, 44),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(13),
+          ),
+          textStyle: type(14, 20, weight: 700),
+        ),
+      ),
+      inputDecorationTheme: base.inputDecorationTheme.copyWith(
+        filled: true,
+        fillColor: fill,
+        border: OutlineInputBorder(borderRadius: fieldShape),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: fieldShape,
+          borderSide: BorderSide(color: line),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: fieldShape,
+          borderSide: BorderSide(color: accent),
+        ),
+        hintStyle: type(14, 20, color: muted),
+        labelStyle: type(14, 20, color: muted),
+      ),
+    );
+  }
 }

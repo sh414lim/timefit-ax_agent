@@ -142,6 +142,8 @@ class AxHologramComposer extends StatelessWidget {
                                 isDense: true,
                                 filled: false,
                                 border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
                                 hintText: placeholder,
                                 hintStyle: style.type(
                                   16,

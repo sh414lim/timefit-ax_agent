@@ -3,24 +3,37 @@ import 'package:flutter/material.dart';
 import '../../../../app/theme/timefit_ax_visual_tokens.dart';
 import '../../../../app/theme/timefit_conversation_visual.dart';
 import '../../../../app/theme/tokens.dart';
+import '../../../../app/widgets/ax_hologram_chrome.dart';
 import '../../../../app/widgets/ax_hologram_composer.dart';
 import '../../../chat/application/composer_controller.dart';
 
 enum DemoComposerVariant { home, analysis, approval, notice, schedule }
 
-void _showAttachmentNotice(BuildContext context) {
+void _showAttachmentNotice(BuildContext context, {bool hologram = false}) {
   showDialog<void>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: const Text('첫 메시지를 먼저 보내 주세요'),
-      content: const Text('대화가 열린 뒤 사진이나 파일을 첨부할 수 있어요.'),
-      actions: [
+    builder: (dialogContext) {
+      const title = '첫 메시지를 먼저 보내 주세요';
+      const content = Text('대화가 열린 뒤 사진이나 파일을 첨부할 수 있어요.');
+      final actions = [
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop(),
           child: const Text('확인'),
         ),
-      ],
-    ),
+      ];
+      return hologram
+          ? axHologramDialog(
+              dialogContext,
+              title: title,
+              content: content,
+              actions: actions,
+            )
+          : AlertDialog(
+              title: const Text(title),
+              content: content,
+              actions: actions,
+            );
+    },
   );
 }
 
@@ -103,7 +116,7 @@ class DemoQuickComposer extends StatelessWidget {
                 '메시지는 ${ComposerController.maximumLength}자까지 보낼 수 있어요.',
               ),
           ],
-          onAttach: () => _showAttachmentNotice(context),
+          onAttach: () => _showAttachmentNotice(context, hologram: true),
         ),
       );
     }

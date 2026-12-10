@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../../../app/theme/ax_hologram_style.dart';
 import '../../../app/theme/timefit_ax_visual_tokens.dart';
 import '../../../app/theme/timefit_conversation_visual.dart';
 import '../../../app/theme/tokens.dart';
+import '../../../app/widgets/ax_hologram_chrome.dart';
+import '../../../app/widgets/ax_hologram_icon.dart';
 import '../../conversations/application/conversation_list_controller.dart';
+import '../../conversations/presentation/widgets/conversation_list_row.dart';
 import 'business_preview_screen.dart';
 import 'demo_home_action.dart';
 import 'widgets/ax_mobile_home.dart';
@@ -101,12 +105,33 @@ class _DemoHomeScreenState extends State<DemoHomeScreen> {
     final selected = widget.selectedSuggestion;
     final onSend = widget.onSend;
     return Scaffold(
-      backgroundColor: tokens.canvas,
+      backgroundColor: selected != null && onSend != null
+          ? AxHologramStyle.of(context).canvas
+          : tokens.canvas,
       body: preview == null
           ? SafeArea(
               child: LayoutBuilder(
                 builder: (BuildContext context, BoxConstraints constraints) {
                   final bool expanded = constraints.maxWidth >= 900;
+                  if (selected != null && onSend != null) {
+                    return AxMobileHome(
+                      controller: _draft,
+                      focusNode: _draftFocus,
+                      composerKey: _composerKey,
+                      selectedSuggestion: selected,
+                      onSend: onSend,
+                      sendEnabled: widget.sendEnabled,
+                      onOpenConversationList: widget.onOpenConversationList,
+                      sidebar: expanded
+                          ? _AxWideNavigation(
+                              recent: _recent,
+                              onNew: widget.onNewConversation,
+                              onArchive: widget.onOpenArchive,
+                              onOpenConversation: widget.onOpenConversation,
+                            )
+                          : null,
+                    );
+                  }
                   return expanded
                       ? _ExpandedHome(
                           recent: _recent,
@@ -120,16 +145,6 @@ class _DemoHomeScreenState extends State<DemoHomeScreen> {
                           composerKey: _composerKey,
                           onSend: widget.onSend,
                           sendEnabled: widget.sendEnabled,
-                        )
-                      : selected != null && onSend != null
-                      ? AxMobileHome(
-                          controller: _draft,
-                          focusNode: _draftFocus,
-                          composerKey: _composerKey,
-                          selectedSuggestion: selected,
-                          onSend: onSend,
-                          sendEnabled: widget.sendEnabled,
-                          onOpenConversationList: widget.onOpenConversationList,
                         )
                       : _MobileHome(
                           onOpenConversationList: widget.onOpenConversationList,
@@ -150,6 +165,56 @@ class _DemoHomeScreenState extends State<DemoHomeScreen> {
               draftFocusNode: _draftFocus,
               composerKey: _composerKey,
             ),
+    );
+  }
+}
+
+class _AxWideNavigation extends StatelessWidget {
+  const _AxWideNavigation({
+    required this.recent,
+    required this.onNew,
+    required this.onArchive,
+    required this.onOpenConversation,
+  });
+
+  final ConversationListState recent;
+  final VoidCallback onNew;
+  final VoidCallback onArchive;
+  final ValueChanged<String> onOpenConversation;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = AxHologramStyle.of(context);
+    final now = DateTime.now();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(22, 16, 22, 18),
+      children: [
+        AxHologramActionRow(icon: AxGlyph.plus, title: '새 채팅', onTap: onNew),
+        const SizedBox(height: 8),
+        AxHologramActionRow(
+          icon: AxGlyph.archive,
+          title: '보관된 대화',
+          onTap: onArchive,
+        ),
+        if (recent.conversations.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          Text(
+            '최근 대화',
+            style: style.type(13, 19, weight: 700, color: style.muted),
+          ),
+          for (final conversation in recent.conversations.take(5))
+            ConversationListRow(
+              key: ValueKey(conversation.id),
+              conversation: conversation,
+              updatedAtLabel: formatAxConversationDate(
+                conversation.updatedAt,
+                now,
+              ),
+              onTap: () => onOpenConversation(conversation.id),
+              hologram: true,
+            ),
+        ],
+      ],
     );
   }
 }

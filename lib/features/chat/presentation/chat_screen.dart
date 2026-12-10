@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../app/theme/ax_hologram_style.dart';
 import '../../../app/theme/timefit_conversation_visual.dart';
 import '../../../app/widgets/ax_hologram_chrome.dart';
+import '../../../app/widgets/ax_hologram_icon.dart';
+import '../../../app/widgets/ax_robot_flight.dart';
 
 import '../../home/presentation/widgets/timefit_loading_mark.dart';
 import '../application/chat_connection_controller.dart';
@@ -180,6 +182,7 @@ class _ChatScreenState extends State<ChatScreen> {
               title: widget.title,
               onBack: widget.onBack,
               room: true,
+              brandWaypoint: AxRobotWaypoint.room,
             )
           : AppBar(
               backgroundColor: widget.axBranding ? visual.canvas : null,
@@ -279,16 +282,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _buildBody() {
     if (widget.status == ChatScreenStatus.accessRevoked) {
-      return const _ChatState(
-        title: '대화에 접근할 수 없습니다',
-        message: '대화 접근 권한이 변경되었습니다.',
-      );
+      return _chatState(title: '대화에 접근할 수 없습니다', message: '대화 접근 권한이 변경되었습니다.');
     }
     if (widget.status == ChatScreenStatus.error) {
-      return const _ChatState(
-        title: '메시지를 표시하지 못했습니다',
-        message: '잠시 후 다시 시도해 주세요.',
-      );
+      return _chatState(title: '메시지를 표시하지 못했습니다', message: '잠시 후 다시 시도해 주세요.');
     }
     return StreamBuilder<List<ChatMessage>>(
       // Never paint the previous room's stream snapshot while the next room
@@ -298,21 +295,25 @@ class _ChatScreenState extends State<ChatScreen> {
       builder:
           (BuildContext context, AsyncSnapshot<List<ChatMessage>> snapshot) {
             if (snapshot.hasError) {
-              return const _ChatState(
+              return _chatState(
                 title: '메시지를 표시하지 못했습니다',
                 message: '저장된 메시지 스트림을 확인해 주세요.',
               );
             }
             if (!snapshot.hasData) {
-              return const Center(
-                child: TimeFitLoadingMark(label: '메시지를 불러오는 중'),
+              return Center(
+                child: TimeFitLoadingMark(
+                  label: '메시지를 불러오는 중',
+                  hologram: widget.hologram,
+                ),
               );
             }
             final List<ChatMessage> ordered = _ordered(snapshot.requireData);
             if (ordered.isEmpty) {
-              return const _ChatState(
+              return _chatState(
                 title: '아직 메시지가 없습니다',
                 message: '이 대화의 첫 메시지를 기다리고 있습니다.',
+                icon: AxGlyph.message,
               );
             }
             final progress = widget.requestProgress;
@@ -368,6 +369,14 @@ class _ChatScreenState extends State<ChatScreen> {
           },
     );
   }
+
+  Widget _chatState({
+    required String title,
+    required String message,
+    AxGlyph icon = AxGlyph.alert,
+  }) => widget.hologram
+      ? AxHologramState(title: title, message: message, icon: icon)
+      : _ChatState(title: title, message: message);
 
   ComposerController? get _matchingComposer {
     final ComposerController? composer = widget.composerController;

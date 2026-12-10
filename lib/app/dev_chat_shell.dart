@@ -38,8 +38,11 @@ import '../features/home/presentation/home_screen.dart';
 import '../features/home/presentation/widgets/ax_mobile_home.dart';
 import '../features/home/presentation/widgets/timefit_loading_mark.dart';
 
+import 'theme/ax_hologram_style.dart';
 import 'theme/timefit_ax_visual_tokens.dart';
 import 'widgets/ax_hologram_chrome.dart';
+import 'widgets/ax_hologram_icon.dart';
+import 'widgets/ax_robot_flight.dart';
 
 typedef DevChatDatabaseFactory = Future<AppDatabase> Function();
 typedef DevAttachmentRootFactory = Future<Directory> Function();
@@ -123,20 +126,24 @@ class DevChatShell extends StatefulWidget {
     this.personalChatOptIn = false,
     this.personalChatApi,
     this.chatExperienceEnabled = false,
+    this.onDarkModeChanged,
     super.key,
   }) : _staging = false;
 
-  const DevChatShell.staging({this.disposalObserver, super.key})
-    : databaseFactory = openStagingChatDatabase,
-      attachmentRootFactory = openStagingAttachmentRoot,
-      attachmentPicker = null,
-      previewImageRenderer = null,
-      previewPdfRenderer = null,
-      attachmentObservability = null,
-      _staging = true,
-      personalChatOptIn = false,
-      personalChatApi = null,
-      chatExperienceEnabled = true;
+  const DevChatShell.staging({
+    this.disposalObserver,
+    this.onDarkModeChanged,
+    super.key,
+  }) : databaseFactory = openStagingChatDatabase,
+       attachmentRootFactory = openStagingAttachmentRoot,
+       attachmentPicker = null,
+       previewImageRenderer = null,
+       previewPdfRenderer = null,
+       attachmentObservability = null,
+       _staging = true,
+       personalChatOptIn = false,
+       personalChatApi = null,
+       chatExperienceEnabled = true;
 
   final bool _staging;
   final DevChatDatabaseFactory databaseFactory;
@@ -149,6 +156,7 @@ class DevChatShell extends StatefulWidget {
   final bool personalChatOptIn;
   final PersonalChatApi? personalChatApi;
   final bool chatExperienceEnabled;
+  final ValueChanged<bool>? onDarkModeChanged;
 
   @override
   State<DevChatShell> createState() => _DevChatShellState();
@@ -178,6 +186,7 @@ class _DevChatShellState extends State<DevChatShell>
   final PageStorageBucket _listStorage = PageStorageBucket();
   final Map<String, String> _roomTextDrafts = <String, String>{};
   final _axNavigator = GlobalKey<NavigatorState>();
+  final _robotFlight = GlobalKey<AxRobotFlightState>();
   bool _showingNewChat = false;
   bool _quietHomeSend = false;
   bool _axPopPending = false;
@@ -342,12 +351,13 @@ class _DevChatShellState extends State<DevChatShell>
     );
   }
 
-  void _beginConversation() {
+  void _beginConversation({AxRobotWaypoint? from}) {
     if (_axPopPending) return;
     if (!_newExperience) {
       unawaited(_createConversation());
       return;
     }
+    _moveRobot(AxRobotWaypoint.draft, from: from);
     if (_selectedConversationId != null) _closeConversation();
     _conversationGeneration += 1;
     setState(() => _showingNewChat = true);
@@ -440,8 +450,13 @@ class _DevChatShellState extends State<DevChatShell>
     }
   }
 
-  void _openConversation(String conversationId, {bool fresh = false}) {
+  void _openConversation(
+    String conversationId, {
+    bool fresh = false,
+    AxRobotWaypoint? from,
+  }) {
     if (_axPopPending || _selectedConversationId == conversationId) return;
+    if (_newExperience) _moveRobot(AxRobotWaypoint.room, from: from);
     unawaited(_prepareConversation(conversationId, fresh: fresh));
   }
 
@@ -520,31 +535,64 @@ class _DevChatShellState extends State<DevChatShell>
     final ChatSessionOwnedSurfaceAdmission admission =
         ChatSessionOwnedSurfaces.admit(context);
     if (!admission.isAllowed) return;
-    final AttachmentPickerKind? kind = await admission
-        .openBottomSheet<AttachmentPickerKind>(
-          context: context,
-          builder: (BuildContext context) => SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                ListTile(
-                  leading: const Icon(Icons.photo_library_outlined),
-                  title: const Text('이미지 선택'),
-                  subtitle: const Text('JPEG, PNG, WebP'),
-                  onTap: () =>
-                      Navigator.of(context).pop(AttachmentPickerKind.images),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.insert_drive_file_outlined),
-                  title: const Text('파일 선택'),
-                  subtitle: const Text('JPEG, PNG, WebP, PDF'),
-                  onTap: () =>
-                      Navigator.of(context).pop(AttachmentPickerKind.files),
+    final kind = _newExperience
+        ? await admission.openDialog<AttachmentPickerKind>(
+            context: context,
+            builder: (context) => axHologramDialog(
+              context,
+              title: '첨부 파일',
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 6,
+                children: [
+                  AxHologramActionRow(
+                    icon: AxGlyph.attachment,
+                    title: '이미지 선택',
+                    subtitle: 'JPEG, PNG, WebP',
+                    onTap: () =>
+                        Navigator.of(context).pop(AttachmentPickerKind.images),
+                  ),
+                  AxHologramActionRow(
+                    icon: AxGlyph.archive,
+                    title: '파일 선택',
+                    subtitle: 'JPEG, PNG, WebP, PDF',
+                    onTap: () =>
+                        Navigator.of(context).pop(AttachmentPickerKind.files),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('취소'),
                 ),
               ],
             ),
-          ),
-        );
+          )
+        : await admission.openBottomSheet<AttachmentPickerKind>(
+            context: context,
+            builder: (BuildContext context) => SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  ListTile(
+                    leading: const Icon(Icons.photo_library_outlined),
+                    title: const Text('이미지 선택'),
+                    subtitle: const Text('JPEG, PNG, WebP'),
+                    onTap: () =>
+                        Navigator.of(context).pop(AttachmentPickerKind.images),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.insert_drive_file_outlined),
+                    title: const Text('파일 선택'),
+                    subtitle: const Text('JPEG, PNG, WebP, PDF'),
+                    onTap: () =>
+                        Navigator.of(context).pop(AttachmentPickerKind.files),
+                  ),
+                ],
+              ),
+            ),
+          );
     if (kind == null || !mounted || _composer == null || !admission.isAllowed) {
       return;
     }
@@ -652,6 +700,7 @@ class _DevChatShellState extends State<DevChatShell>
             controller: controller,
             imageRenderer: widget.previewImageRenderer,
             pdfRenderer: widget.previewPdfRenderer,
+            hologramStaging: _newExperience ? widget._staging : null,
           ),
         ),
       ),
@@ -681,8 +730,9 @@ class _DevChatShellState extends State<DevChatShell>
     String editedTitle = conversation.title;
     final String? title = await admission.openDialog<String>(
       context: context,
-      builder: (BuildContext context) => AlertDialog(
-        title: const Text('대화 이름 변경'),
+      builder: (BuildContext context) => _conversationDialog(
+        context,
+        title: '대화 이름 변경',
         content: TextFormField(
           initialValue: conversation.title,
           autofocus: true,
@@ -722,8 +772,9 @@ class _DevChatShellState extends State<DevChatShell>
     final bool confirmed =
         await admission.openDialog<bool>(
           context: context,
-          builder: (BuildContext context) => AlertDialog(
-            title: const Text('대화를 보관할까요?'),
+          builder: (BuildContext context) => _conversationDialog(
+            context,
+            title: '대화를 보관할까요?',
             content: Text('“${conversation.title}” 대화를 보관 목록으로 이동합니다.'),
             actions: <Widget>[
               TextButton(
@@ -746,6 +797,20 @@ class _DevChatShellState extends State<DevChatShell>
       _showActionError();
     }
   }
+
+  Widget _conversationDialog(
+    BuildContext context, {
+    required String title,
+    required Widget content,
+    required List<Widget> actions,
+  }) => _newExperience
+      ? axHologramDialog(
+          context,
+          title: title,
+          content: content,
+          actions: actions,
+        )
+      : AlertDialog(title: Text(title), content: content, actions: actions);
 
   void _showActionError() {
     final ConversationActions actions = _conversationActions!;
@@ -801,6 +866,9 @@ class _DevChatShellState extends State<DevChatShell>
         _initializationError == null &&
         _listController != null) {
       return _buildAxNavigator(compactKeyboardLayout, size.width >= 900);
+    }
+    if (_newExperience) {
+      return _axPage(Scaffold(body: _buildContent(compactKeyboardLayout)));
     }
     final bool showingSourceHome =
         _initializationError == null &&
@@ -870,7 +938,6 @@ class _DevChatShellState extends State<DevChatShell>
 
   Widget _buildAxNavigator(bool compact, bool wide) {
     final bool split = wide && _showingConversationList && !_showingArchive;
-    final bool hologram = !wide;
     final bool ios = Theme.of(context).platform == TargetPlatform.iOS;
     final bool reduce = MediaQuery.disableAnimationsOf(context);
     final bool flow = _selectedConversationId != null || _showingNewChat;
@@ -888,7 +955,7 @@ class _DevChatShellState extends State<DevChatShell>
                 }
               : _requestAxBack,
           activeConversationId: split ? _selectedConversationId : null,
-          hologram: hologram,
+          hologram: true,
         ),
       );
     }
@@ -912,6 +979,7 @@ class _DevChatShellState extends State<DevChatShell>
               _ => false,
             };
             if (!stillOwnsPage) return; // Parent already removed it.
+            _robotFlight.currentState?.cancel();
             _axPopPending = true;
             if (name == 'ax-compose') _conversationGeneration += 1;
           },
@@ -922,51 +990,32 @@ class _DevChatShellState extends State<DevChatShell>
         key: _axNavigator,
         onDidRemovePage: _removeAxPage,
         pages: [
-          page(
-            'ax-home',
-            widget._staging || hologram
-                ? _modeSurface(
-                    compact,
-                    _buildHome(controller),
-                    hologram: hologram,
-                  )
-                : _buildHome(controller),
-          ),
+          page('ax-home', _buildHome(controller)),
           if (_showingConversationList)
             page(
               'ax-list',
               split
                   ? const Scaffold(
-                      body: Center(child: Text('대화를 선택하거나 새 채팅을 시작하세요.')),
+                      body: AxHologramState(
+                        title: '대화를 선택해 주세요',
+                        message: '목록에서 대화를 열거나 새 채팅을 시작할 수 있어요.',
+                      ),
                     )
-                  : _modeSurface(
-                      compact,
-                      list(sidebar: false),
-                      hologram: hologram,
-                    ),
+                  : list(sidebar: false),
             ),
           if (_showingArchive)
-            page(
-              'ax-archive',
-              _modeSurface(compact, _buildArchive(_requestAxBack)),
-            ),
+            page('ax-archive', _buildArchive(_requestAxBack)),
           if (flow)
             page(
               'ax-compose',
-              _modeSurface(
-                compact,
-                _selectedConversationId == null
-                    ? _buildDraft(_requestAxBack, hologram: hologram)
-                    : _buildRoom(
-                        _selectedConversationId!,
-                        compact,
-                        _requestAxBack,
-                        hologram: hologram,
-                      ),
-                hologram: hologram,
-                includesWaitingStatus:
-                    compact && _selectedConversationId != null,
-              ),
+              _selectedConversationId == null
+                  ? _buildDraft(_requestAxBack)
+                  : _buildRoom(
+                      _selectedConversationId!,
+                      compact,
+                      _requestAxBack,
+                      hologram: true,
+                    ),
               quiet: _quietHomeSend,
             ),
         ],
@@ -975,15 +1024,13 @@ class _DevChatShellState extends State<DevChatShell>
     // Keep the Navigator at the same element position across rotate/resize.
     // One shell handles the keyboard inset for both panes. Nested Scaffolds
     // receive the adjusted MediaQuery instead of subtracting it a second time.
-    return Scaffold(
+    final shell = Scaffold(
+      backgroundColor: AxHologramStyle.of(context).canvas,
       body: Row(
         children: [
           if (split) ...[
-            SizedBox(
-              width: 336,
-              child: _modeSurface(compact, list(sidebar: true)),
-            ),
-            const VerticalDivider(width: 1),
+            SizedBox(width: 336, child: list(sidebar: true)),
+            VerticalDivider(width: 1, color: AxHologramStyle.of(context).line),
           ],
           Expanded(
             key: const ValueKey<String>('ax-navigation-pane'),
@@ -992,44 +1039,11 @@ class _DevChatShellState extends State<DevChatShell>
         ],
       ),
     );
+    return _axPage(AxRobotFlight(key: _robotFlight, child: shell));
   }
 
-  Widget _modeSurface(
-    bool compact,
-    Widget child, {
-    bool includesWaitingStatus = false,
-    bool hologram = false,
-  }) => Material(
-    child: Column(
-      children: [
-        if (hologram)
-          SafeArea(
-            bottom: false,
-            child: AxHologramEnvironment(staging: widget._staging),
-          )
-        else
-          _DevLocalModeBanner(
-            staging: widget._staging,
-            compact: compact,
-            includesWaitingStatus: includesWaitingStatus,
-            personalChatOptIn: false,
-            personalConnected: false,
-            personalConnecting: false,
-            connectionError: null,
-            onConnect: () {},
-          ),
-        Expanded(
-          child: Builder(
-            builder: (context) => MediaQuery.removePadding(
-              context: context,
-              removeTop: true,
-              child: child,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
+  Widget _axPage(Widget child) =>
+      AxHologramPageFrame(staging: widget._staging, child: child);
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -1040,14 +1054,24 @@ class _DevChatShellState extends State<DevChatShell>
 
   Widget _buildContent(bool compactKeyboardLayout) {
     if (_initializationError != null) {
-      return const _LocalState(
-        title: '로컬 저장소를 열지 못했습니다',
-        message: '앱을 다시 시작해 주세요.',
-      );
+      const title = '로컬 저장소를 열지 못했습니다';
+      const message = '앱을 다시 시작해 주세요.';
+      return _newExperience
+          ? const AxHologramState(
+              title: title,
+              message: message,
+              icon: AxGlyph.alert,
+            )
+          : const _LocalState(title: title, message: message);
     }
     final controller = _listController;
     if (controller == null) {
-      return const Center(child: TimeFitLoadingMark(label: '로컬 저장소를 불러오는 중'));
+      return Center(
+        child: TimeFitLoadingMark(
+          label: '로컬 저장소를 불러오는 중',
+          hologram: _newExperience,
+        ),
+      );
     }
     final conversationId = _selectedConversationId;
     if (conversationId != null) {
@@ -1105,36 +1129,58 @@ class _DevChatShellState extends State<DevChatShell>
     );
   }
 
-  Widget _buildDraft(VoidCallback onBack, {required bool hologram}) =>
-      TimeFitNewChatHome(
-        controller: _newDraftController,
-        focusNode: _newDraftFocusNode,
-        onBack: onBack,
-        onSend: () => unawaited(_sendFirst(_newDraftController)),
-        sendEnabled: !_sendingFirst,
-        selectedSuggestion: hologram ? _newSuggestion : null,
-      );
+  Widget _buildDraft(VoidCallback onBack) => TimeFitNewChatHome(
+    controller: _newDraftController,
+    focusNode: _newDraftFocusNode,
+    onBack: onBack,
+    onSend: () => unawaited(_sendFirst(_newDraftController)),
+    sendEnabled: !_sendingFirst,
+    selectedSuggestion: _newSuggestion,
+  );
 
   Widget _buildArchive(VoidCallback onBack) => ArchivedConversationScreen(
     conversations: _conversationRepository!.watchArchivedConversations(),
     onBack: onBack,
     onOpenConversation: _openConversation,
+    hologram: _newExperience,
   );
 
   void _openConversationList() {
-    if (_axPopPending) return;
-    if (_newExperience) _conversationGeneration += 1;
+    if (_axPopPending || _showingConversationList) return;
+    if (_newExperience) {
+      _moveRobot(AxRobotWaypoint.list);
+      _conversationGeneration += 1;
+    }
     setState(() => _showingConversationList = true);
   }
 
-  void _openArchive() {
+  void _openArchive({AxRobotWaypoint? from}) {
     if (_axPopPending) return;
     if (_newExperience) {
+      _moveRobot(AxRobotWaypoint.archive, from: from);
       if (_selectedConversationId != null) _closeConversation();
       if (_showingNewChat) _closeNewChat();
       _conversationGeneration += 1;
     }
     setState(() => _showingArchive = true);
+  }
+
+  void _moveRobot(AxRobotWaypoint to, {AxRobotWaypoint? from}) {
+    final origin =
+        from ??
+        switch ((
+          _selectedConversationId != null,
+          _showingNewChat,
+          _showingArchive,
+          _showingConversationList,
+        )) {
+          (true, _, _, _) => AxRobotWaypoint.room,
+          (_, true, _, _) => AxRobotWaypoint.draft,
+          (_, _, true, _) => AxRobotWaypoint.archive,
+          (_, _, _, true) => AxRobotWaypoint.list,
+          _ => AxRobotWaypoint.home,
+        };
+    _robotFlight.currentState?.move(origin, to);
   }
 
   Widget _buildHome(ConversationListController controller) {
@@ -1167,7 +1213,7 @@ class _DevChatShellState extends State<DevChatShell>
       onBack: onBack,
       selectedConversationId: activeConversationId,
       hologram: hologram,
-      onNewConversation: _beginConversation,
+      onNewConversation: () => _beginConversation(from: AxRobotWaypoint.list),
       onOpenSettings: () {
         if (!_newExperience) {
           _showLocalNotice('설정은 로컬 개발 모드에서 비활성화되어 있습니다.');
@@ -1176,13 +1222,17 @@ class _DevChatShellState extends State<DevChatShell>
         unawaited(
           Navigator.of(context).push<void>(
             MaterialPageRoute<void>(
-              builder: (_) => const AxAccountPreviewPage(),
+              builder: (_) => AxAccountSettingsPage(
+                staging: widget._staging,
+                onDarkModeChanged: widget.onDarkModeChanged,
+              ),
             ),
           ),
         );
       },
-      onOpenArchive: _openArchive,
-      onOpenConversation: _openConversation,
+      onOpenArchive: () => _openArchive(from: AxRobotWaypoint.list),
+      onOpenConversation: (id) =>
+          _openConversation(id, from: AxRobotWaypoint.list),
       onConversationAction: (conversation, action) =>
           unawaited(_handleConversationAction(conversation, action)),
       isConversationBusy: (String id) =>

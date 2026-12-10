@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../../app/theme/ax_hologram_style.dart';
 import '../../../../app/widgets/ax_hologram_chrome.dart';
 import '../../../../app/widgets/ax_hologram_icon.dart';
+import '../../../../app/widgets/ax_robot_flight.dart';
+import 'ax_hologram_scene.dart';
 import 'demo_quick_composer.dart';
 
 enum AxSuggestion {
@@ -78,6 +80,7 @@ class AxMobileHome extends StatelessWidget {
     required this.sendEnabled,
     this.onOpenConversationList,
     this.onBack,
+    this.sidebar,
     super.key,
   });
 
@@ -89,6 +92,7 @@ class AxMobileHome extends StatelessWidget {
   final bool sendEnabled;
   final VoidCallback? onOpenConversationList;
   final VoidCallback? onBack;
+  final Widget? sidebar;
 
   void _select(AxSuggestion suggestion) {
     // Moving only the cursor leaves the selection intact. A text change
@@ -127,7 +131,7 @@ class AxMobileHome extends StatelessWidget {
                     fill: style.fill,
                   ),
           );
-          return Column(
+          final page = Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (!scrollHeader) header,
@@ -140,108 +144,136 @@ class AxMobileHome extends StatelessWidget {
                   child: Column(
                     children: [
                       if (scrollHeader) header,
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(pad, 9, pad, 18),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const _HologramHero(),
-                            const SizedBox(height: 26),
-                            Semantics(
-                              header: true,
-                              child: Text(
-                                '무엇을 도와드릴까요?',
-                                textAlign: TextAlign.center,
-                                style: tiny
-                                    ? style.type(
-                                        25,
-                                        31,
-                                        weight: 800,
-                                        tracking: -1.15,
-                                      )
-                                    : style.type(
-                                        30,
-                                        36,
-                                        weight: 800,
-                                        tracking: -1.65,
-                                      ),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              '매장 운영에 필요한 일을 물어보세요.',
-                              textAlign: TextAlign.center,
-                              style: style.type(14, 20, color: style.muted),
-                            ),
-                            const SizedBox(height: 27),
-                            Text(
-                              '추천 질문',
-                              style: style.type(
-                                13,
-                                19,
-                                weight: 700,
-                                color: style.muted,
-                              ),
-                            ),
-                            const SizedBox(height: 9),
-                            ValueListenableBuilder<AxSuggestion?>(
-                              valueListenable: selectedSuggestion,
-                              builder: (_, selected, _) {
-                                final cards = [
-                                  for (final suggestion in AxSuggestion.values)
-                                    _SuggestionCard(
-                                      key: ValueKey(suggestion),
-                                      suggestion: suggestion,
-                                      selected: suggestion == selected,
-                                      onTap: () => _select(suggestion),
-                                    ),
-                                ];
-                                if (MediaQuery.textScalerOf(
-                                      context,
-                                    ).scale(14) >=
-                                    23) {
-                                  return Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    spacing: 9,
-                                    children: cards,
-                                  );
-                                }
-                                return Column(
-                                  spacing: 9,
-                                  children: [
-                                    for (var i = 0; i < cards.length; i += 2)
-                                      IntrinsicHeight(
-                                        child: Row(
-                                          spacing: 9,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.stretch,
-                                          children: [
-                                            Expanded(child: cards[i]),
-                                            Expanded(child: cards[i + 1]),
-                                          ],
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 660),
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(pad, 9, pad, 18),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _HologramHero(
+                                  waypoint: onBack == null
+                                      ? AxRobotWaypoint.home
+                                      : AxRobotWaypoint.draft,
+                                ),
+                                const SizedBox(height: 26),
+                                Semantics(
+                                  header: true,
+                                  child: Text(
+                                    '무엇을 도와드릴까요?',
+                                    textAlign: TextAlign.center,
+                                    style: tiny
+                                        ? style.type(
+                                            25,
+                                            31,
+                                            weight: 800,
+                                            tracking: -1.15,
+                                          )
+                                        : style.type(
+                                            30,
+                                            36,
+                                            weight: 800,
+                                            tracking: -1.65,
+                                          ),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  '매장 운영에 필요한 일을 물어보세요.',
+                                  textAlign: TextAlign.center,
+                                  style: style.type(14, 20, color: style.muted),
+                                ),
+                                const SizedBox(height: 27),
+                                Text(
+                                  '추천 질문',
+                                  style: style.type(
+                                    13,
+                                    19,
+                                    weight: 700,
+                                    color: style.muted,
+                                  ),
+                                ),
+                                const SizedBox(height: 9),
+                                ValueListenableBuilder<AxSuggestion?>(
+                                  valueListenable: selectedSuggestion,
+                                  builder: (_, selected, _) {
+                                    final cards = [
+                                      for (final suggestion
+                                          in AxSuggestion.values)
+                                        _SuggestionCard(
+                                          key: ValueKey(suggestion),
+                                          suggestion: suggestion,
+                                          selected: suggestion == selected,
+                                          onTap: () => _select(suggestion),
                                         ),
-                                      ),
-                                  ],
-                                );
-                              },
+                                    ];
+                                    if (MediaQuery.textScalerOf(
+                                          context,
+                                        ).scale(14) >=
+                                        23) {
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        spacing: 9,
+                                        children: cards,
+                                      );
+                                    }
+                                    return Column(
+                                      spacing: 9,
+                                      children: [
+                                        for (
+                                          var i = 0;
+                                          i < cards.length;
+                                          i += 2
+                                        )
+                                          IntrinsicHeight(
+                                            child: Row(
+                                              spacing: 9,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.stretch,
+                                              children: [
+                                                Expanded(child: cards[i]),
+                                                Expanded(child: cards[i + 1]),
+                                              ],
+                                            ),
+                                          ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
               ),
-              DemoQuickComposer(
-                key: composerKey,
-                controller: controller,
-                focusNode: focusNode,
-                onSend: onSend,
-                sendEnabled: sendEnabled,
-                hologram: true,
-                compactHologram: compact,
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 660),
+                  child: DemoQuickComposer(
+                    key: composerKey,
+                    controller: controller,
+                    focusNode: focusNode,
+                    onSend: onSend,
+                    sendEnabled: sendEnabled,
+                    hologram: true,
+                    compactHologram: compact,
+                  ),
+                ),
               ),
+            ],
+          );
+          final navigation = sidebar;
+          if (navigation == null) return page;
+          return Row(
+            children: [
+              SizedBox(width: 264, child: navigation),
+              VerticalDivider(width: 1, color: style.line),
+              Expanded(child: page),
             ],
           );
         },
@@ -251,7 +283,9 @@ class AxMobileHome extends StatelessWidget {
 }
 
 class _HologramHero extends StatelessWidget {
-  const _HologramHero();
+  const _HologramHero({required this.waypoint});
+
+  final AxRobotWaypoint waypoint;
 
   @override
   Widget build(BuildContext context) {
@@ -275,16 +309,11 @@ class _HologramHero extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(1),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(23),
+            borderRadius: const BorderRadius.all(Radius.circular(23)),
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Image.asset(
-                  'assets/ax_hologram/ax-hologram-hero.jpg',
-                  fit: BoxFit.cover,
-                  filterQuality: FilterQuality.medium,
-                  semanticLabel: '푸른 홀로그램 위에 떠 있는 TimeFit AX 로봇',
-                ),
+                AxHologramScene(waypoint: waypoint),
                 const Positioned(top: 14, left: 14, child: _HeroReticle()),
                 const Positioned(
                   bottom: 14,

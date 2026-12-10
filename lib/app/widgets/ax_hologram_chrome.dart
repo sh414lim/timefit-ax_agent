@@ -1,9 +1,188 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme/ax_hologram_style.dart';
 import 'ax_hologram_icon.dart';
+import 'ax_robot_flight.dart';
+
+class AxHologramPageFrame extends StatelessWidget {
+  const AxHologramPageFrame({this.staging, required this.child, super.key});
+
+  final bool? staging;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = AxHologramStyle.of(context);
+    final icon = style.dark ? Brightness.light : Brightness.dark;
+    final environment = staging;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: icon,
+        statusBarBrightness: style.dark ? Brightness.dark : Brightness.light,
+        systemNavigationBarColor: style.canvas,
+        systemNavigationBarIconBrightness: icon,
+        systemNavigationBarContrastEnforced: false,
+      ),
+      child: Theme(
+        data: style.theme(Theme.of(context)),
+        child: Material(
+          color: style.canvas,
+          child: environment == null
+              ? child
+              : Column(
+                  children: [
+                    SafeArea(
+                      bottom: false,
+                      child: AxHologramEnvironment(staging: environment),
+                    ),
+                    Expanded(
+                      child: Builder(
+                        builder: (context) => MediaQuery.removePadding(
+                          context: context,
+                          removeTop: true,
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+Widget axHologramDialog(
+  BuildContext context, {
+  required String title,
+  Widget? content,
+  required List<Widget> actions,
+}) => Theme(
+  data: AxHologramStyle.of(context).theme(Theme.of(context)),
+  child: AlertDialog(
+    title: Text(title),
+    content: content,
+    actions: actions,
+    scrollable: true,
+  ),
+);
+
+class AxHologramState extends StatelessWidget {
+  const AxHologramState({
+    required this.title,
+    this.message,
+    this.icon,
+    this.actionLabel,
+    this.onAction,
+    super.key,
+  });
+
+  final String title;
+  final String? message;
+  final AxGlyph? icon;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = AxHologramStyle.of(context);
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 410),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 10,
+            children: [
+              if (icon case final glyph?)
+                Container(
+                  width: 44,
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: style.fill,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: AxHologramIcon(glyph, color: style.accent),
+                ),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: style.type(18, 24, weight: 700),
+              ),
+              if (message case final detail?)
+                Text(
+                  detail,
+                  textAlign: TextAlign.center,
+                  style: style.type(14, 20, color: style.muted),
+                ),
+              if (actionLabel case final label?)
+                FilledButton(onPressed: onAction, child: Text(label)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class AxHologramActionRow extends StatelessWidget {
+  const AxHologramActionRow({
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    required this.onTap,
+    super.key,
+  });
+
+  final AxGlyph icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = AxHologramStyle.of(context);
+    return Material(
+      color: style.fill,
+      borderRadius: BorderRadius.circular(11),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            spacing: 10,
+            children: [
+              AxHologramIcon(icon, color: style.ink, size: 18),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 2,
+                  children: [
+                    Text(title, style: style.type(14, 20, weight: 600)),
+                    if (subtitle case final detail?)
+                      Text(
+                        detail,
+                        style: style.type(12, 16, color: style.muted),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class AxHologramHeader extends StatelessWidget implements PreferredSizeWidget {
   const AxHologramHeader({
@@ -11,6 +190,8 @@ class AxHologramHeader extends StatelessWidget implements PreferredSizeWidget {
     this.onBack,
     this.trailing,
     this.room = false,
+    this.backLabel = '뒤로 가기',
+    this.brandWaypoint,
     super.key,
   });
 
@@ -18,6 +199,8 @@ class AxHologramHeader extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback? onBack;
   final Widget? trailing;
   final bool room;
+  final String backLabel;
+  final AxRobotWaypoint? brandWaypoint;
 
   @override
   Size get preferredSize => const Size.fromHeight(58);
@@ -56,11 +239,21 @@ class AxHologramHeader extends StatelessWidget implements PreferredSizeWidget {
                           AxHologramIcon(AxGlyph.back, color: style.ink),
                     ),
                   ),
-                  child: SizedBox.square(
-                    dimension: touch,
-                    child: BackButton(
-                      onPressed: onBack,
-                      style: IconButton.styleFrom(padding: EdgeInsets.zero),
+                  child: Semantics(
+                    button: true,
+                    label: backLabel,
+                    onTap: onBack,
+                    excludeSemantics: true,
+                    child: Tooltip(
+                      message: backLabel,
+                      excludeFromSemantics: true,
+                      child: SizedBox.square(
+                        dimension: touch,
+                        child: BackButton(
+                          onPressed: onBack,
+                          style: IconButton.styleFrom(padding: EdgeInsets.zero),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -70,7 +263,7 @@ class AxHologramHeader extends StatelessWidget implements PreferredSizeWidget {
                 child: title == null
                     ? Row(
                         children: [
-                          const AxHologramMark(),
+                          AxHologramMark(waypoint: brandWaypoint),
                           const SizedBox(width: 9),
                           Flexible(
                             child: Text(
@@ -99,7 +292,8 @@ class AxHologramHeader extends StatelessWidget implements PreferredSizeWidget {
                         ),
                       ),
               ),
-              if (room) const AxHologramMark(),
+              if (title != null && trailing == null)
+                AxHologramMark(waypoint: brandWaypoint),
               if (trailing != null) ...[const SizedBox(width: 8), trailing!],
             ],
           ),
@@ -110,12 +304,15 @@ class AxHologramHeader extends StatelessWidget implements PreferredSizeWidget {
 }
 
 class AxHologramMark extends StatelessWidget {
-  const AxHologramMark({super.key});
+  const AxHologramMark({this.size = 32, this.waypoint, super.key});
+
+  final double size;
+  final AxRobotWaypoint? waypoint;
 
   @override
   Widget build(BuildContext context) => Container(
-    width: 32,
-    height: 32,
+    width: size,
+    height: size,
     decoration: BoxDecoration(
       gradient: const LinearGradient(
         begin: Alignment(-.55, -1),
@@ -126,40 +323,7 @@ class AxHologramMark extends StatelessWidget {
       borderRadius: BorderRadius.circular(10),
       border: Border.all(color: const Color(0x6E66A1FF)),
     ),
-    child: Stack(
-      alignment: Alignment.center,
-      children: [
-        for (final (angle, color) in const [
-          (-32, Color(0xCA79E7FF)),
-          (32, Color(0x9CA4B8FF)),
-        ])
-          Transform.rotate(
-            angle: angle * math.pi / 180,
-            child: Container(
-              width: 17,
-              height: 13,
-              decoration: BoxDecoration(
-                borderRadius: const BorderRadius.all(
-                  Radius.elliptical(8.5, 6.5),
-                ),
-                border: Border.all(color: color),
-                boxShadow: const [
-                  BoxShadow(color: Color(0x4940CAFF), blurRadius: 6),
-                ],
-              ),
-            ),
-          ),
-        Container(
-          width: 5,
-          height: 5,
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            color: Color(0xFFD6FCFF),
-            boxShadow: [BoxShadow(color: Color(0xFF83EFFF), blurRadius: 7)],
-          ),
-        ),
-      ],
-    ),
+    child: ExcludeSemantics(child: AxRobotAnchor(waypoint)),
   );
 }
 

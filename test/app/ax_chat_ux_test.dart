@@ -4,11 +4,14 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timefit_native/app/app.dart';
 import 'package:timefit_native/app/widgets/ax_hologram_chrome.dart';
+import 'package:timefit_native/app/widgets/ax_robot_character.dart';
 import 'package:timefit_native/core/database/app_database.dart';
 import 'package:timefit_native/features/attachments/application/attachment_picker.dart';
 import 'package:timefit_native/features/attachments/domain/attachment_policy.dart';
+import 'package:timefit_native/features/attachments/presentation/dev_local_attachment_preview_screen.dart';
 import 'package:timefit_native/features/chat/application/composer_controller.dart';
 import 'package:timefit_native/features/chat/application/send_message.dart';
 import 'package:timefit_native/features/chat/domain/chat_message.dart';
@@ -42,6 +45,7 @@ Future<Future<void> Function()> _mount(
   AppDatabase db, {
   AttachmentPicker? picker,
   Directory? attachmentRoot,
+  DevLocalFileRenderer? pdfRenderer,
 }) async {
   Future<void>? disposed;
   await tester.pumpWidget(
@@ -51,6 +55,7 @@ Future<Future<void> Function()> _mount(
       devAttachmentRootFactory: () async =>
           attachmentRoot ?? Directory.systemTemp,
       devAttachmentPicker: picker,
+      devPreviewPdfRenderer: pdfRenderer,
       devDisposalObserver: (done) => disposed = done,
     ),
   );
@@ -63,6 +68,8 @@ Future<Future<void> Function()> _mount(
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   testWidgets('Galaxy M23 home and new conversation fit above fixed input', (
     tester,
   ) async {
@@ -121,6 +128,82 @@ void main() {
     expect(tester.getRect(robot), rect);
     await close();
   });
+
+  testWidgets('the live robot rotates in the same hero on home and new chat', (
+    tester,
+  ) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final close = await _mount(tester, db);
+    final hero = find.byKey(const Key('ax-hologram-hero'));
+    final character = find.descendant(
+      of: hero,
+      matching: find.byType(AxRobotCharacter),
+    );
+    expect(character, findsOneWidget);
+    expect(
+      find.descendant(of: hero, matching: find.byType(Image)),
+      findsNothing,
+    );
+    final portrait = find.descendant(
+      of: character,
+      matching: find.byType(CustomPaint),
+    );
+    final before = tester.widget<CustomPaint>(portrait).painter!;
+    await tester.drag(character, const Offset(65, 0));
+    await tester.pumpAndSettle();
+    final after = tester.widget<CustomPaint>(portrait).painter!;
+    expect(after.shouldRepaint(before), isTrue);
+    await _tap(tester, find.byTooltip('채팅 목록'));
+    await _tap(tester, find.byTooltip('새 채팅'));
+    expect(character, findsOneWidget);
+    await close();
+  });
+
+  testWidgets(
+    'the robot flies into chat while the same draft page is promoted',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      final db = AppDatabase(NativeDatabase.memory());
+      final close = await _mount(tester, db);
+      final flight = find.byKey(const Key('ax-robot-flight'));
+      final character = find.descendant(
+        of: find.byKey(const Key('ax-hologram-hero')),
+        matching: find.byType(AxRobotCharacter),
+      );
+      final homePosition = tester.getCenter(character);
+      await tester.tap(find.byTooltip('채팅 목록'));
+      await tester.pump();
+      expect(flight, findsOneWidget);
+      expect(tester.getCenter(flight), homePosition);
+      await tester.pumpAndSettle();
+      expect(flight, findsNothing);
+
+      await _tap(tester, find.byTooltip('새 채팅'));
+      await _tap(tester, find.text('매장 분석'));
+      final draftBounds = tester.getRect(character);
+      final draftRoute = ModalRoute.of(
+        tester.element(find.byKey(const Key('new-chat-composer'))),
+      );
+      await tester.tap(find.byTooltip('메시지 보내기'));
+      await _settle(tester);
+      expect(flight, findsOneWidget);
+      expect(tester.getRect(flight).height, lessThan(draftBounds.height));
+      expect(tester.getCenter(flight).dy, lessThan(draftBounds.center.dy));
+      expect(
+        ModalRoute.of(tester.element(find.byType(ChatScreen))),
+        same(draftRoute),
+      );
+      await tester.pumpAndSettle();
+
+      expect(flight, findsNothing);
+      expect(find.text(AxSuggestion.sales.prompt), findsOneWidget);
+      expect(await tester.runAsync(db.outboxDao.getAll), hasLength(1));
+      expect(tester.takeException(), isNull);
+      await close();
+    },
+  );
 
   testWidgets(
     'list, home and new chat keep the same hero and separate drafts',
@@ -242,11 +325,130 @@ void main() {
     await _tap(tester, more);
     await _tap(tester, find.text('보관된 대화'));
     expect(find.text('새로운 방 이름'), findsOneWidget);
+    expect(find.byType(AxHologramEnvironment), findsOneWidget);
+    expect(
+      tester.widget<AxHologramHeader>(find.byType(AxHologramHeader)).title,
+      '보관된 대화',
+    );
+    expect(
+      tester
+          .widget<ConversationListRow>(find.byType(ConversationListRow))
+          .hologram,
+      isTrue,
+    );
     expect(
       (await tester.runAsync(db.conversationDao.getAll))!.single.status,
       'archived',
     );
     await close();
+  });
+
+  for (final dark in [true, false]) {
+    testWidgets(
+      'active and secondary AX routes share the ${dark ? 'dark' : 'light'} canvas',
+      (tester) async {
+        if (!dark) {
+          SharedPreferences.setMockInitialValues({
+            'timefit.ax.dark_mode': false,
+          });
+        }
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.platformBrightnessTestValue = dark
+            ? Brightness.light
+            : Brightness.dark;
+        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+        final root = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('timefit-ax-canvas-'),
+        ))!;
+        addTearDown(() => root.delete(recursive: true));
+        final close = await _mount(
+          tester,
+          AppDatabase(NativeDatabase.memory()),
+          picker: _PdfPicker(),
+          attachmentRoot: root,
+          pdfRenderer: (_, _, _) => const Text('검사용 PDF'),
+        );
+
+        void checkCanvas(String? title) {
+          final header = find.byType(AxHologramHeader);
+          expect(header, findsOneWidget);
+          expect(tester.widget<AxHologramHeader>(header).title, title);
+          expect(find.byType(AxHologramEnvironment), findsOneWidget);
+          final scaffold = find
+              .ancestor(of: header, matching: find.byType(Scaffold))
+              .first;
+          final page = tester.widget<Scaffold>(scaffold);
+          expect(
+            page.backgroundColor ??
+                Theme.of(tester.element(scaffold)).scaffoldBackgroundColor,
+            dark ? const Color(0xFF101A2C) : Colors.white,
+          );
+        }
+
+        checkCanvas(null);
+        await _tap(tester, find.byTooltip('채팅 목록'));
+        checkCanvas(null);
+        await _tap(tester, find.byTooltip('새 채팅'));
+        checkCanvas('새 채팅');
+        await _tap(tester, find.text('매장 분석'));
+        await _tap(tester, find.byTooltip('메시지 보내기'));
+        checkCanvas('새 대화');
+        await _tap(tester, find.byTooltip('첨부 추가'));
+        expect(find.text('첨부 파일'), findsOneWidget);
+        await _tap(tester, find.text('파일 선택'));
+        final chip = find.bySemanticsLabel('첨부 application/pdf, 대기 중');
+        await _tap(tester, chip);
+        checkCanvas('fixture.pdf');
+        expect(find.text('검사용 PDF'), findsOneWidget);
+        await _tap(tester, find.byTooltip('미리보기 닫기'));
+        await _tap(tester, find.byType(BackButton));
+        await _tap(tester, find.byTooltip('채팅 목록 더 보기'));
+        await _tap(tester, find.text('설정'));
+        checkCanvas('설정');
+        await _tap(tester, find.text('TimeFit AX 계정'));
+        checkCanvas('프로필');
+        await _tap(tester, find.text('개인정보'));
+        checkCanvas('개인정보');
+        await _tap(tester, find.byType(BackButton));
+        await _tap(tester, find.text('로그인 화면'));
+        checkCanvas('로그인');
+        await _tap(tester, find.text('회원가입'));
+        checkCanvas('회원가입');
+        for (var i = 0; i < 4; i++) {
+          await _tap(tester, find.byType(BackButton));
+        }
+        await _tap(tester, find.byTooltip('채팅 목록 더 보기'));
+        await _tap(tester, find.text('보관된 대화'));
+        checkCanvas('보관된 대화');
+        expect(tester.takeException(), isNull);
+        await close();
+      },
+    );
+  }
+
+  testWidgets('settings remember the light theme after relaunch', (
+    tester,
+  ) async {
+    final close = await _mount(tester, AppDatabase(NativeDatabase.memory()));
+    final app = find.byType(MaterialApp);
+    expect(tester.widget<MaterialApp>(app).themeMode, ThemeMode.dark);
+    await _tap(tester, find.byTooltip('채팅 목록'));
+    await _tap(tester, find.byTooltip('채팅 목록 더 보기'));
+    await _tap(tester, find.text('설정'));
+    final switchTile = find.widgetWithText(SwitchListTile, '다크 모드');
+    expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
+    await _tap(tester, switchTile);
+    expect(tester.widget<MaterialApp>(app).themeMode, ThemeMode.light);
+    await close();
+
+    final closeAfterRelaunch = await _mount(
+      tester,
+      AppDatabase(NativeDatabase.memory()),
+    );
+    expect(tester.widget<MaterialApp>(app).themeMode, ThemeMode.light);
+    await closeAfterRelaunch();
   });
 
   testWidgets(
@@ -530,7 +732,10 @@ void main() {
       );
       final db = AppDatabase(NativeDatabase.memory());
       final close = await _mount(tester, db);
-      await _tap(tester, find.byTooltip('채팅 목록'));
+      await tester.tap(find.byTooltip('채팅 목록'));
+      await tester.pump();
+      expect(find.byKey(const Key('ax-robot-flight')), findsNothing);
+      await tester.pumpAndSettle();
       await _tap(tester, find.byTooltip('새 채팅'));
       final route =
           ModalRoute.of(

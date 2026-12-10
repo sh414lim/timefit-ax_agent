@@ -180,6 +180,7 @@ class _ChatComposerState extends State<ChatComposer> {
                   padding: const EdgeInsets.only(right: 8),
                   child: ComposerAttachmentChip(
                     attachment: attachment,
+                    hologram: widget.hologram,
                     onOpen: widget.onOpenAttachment == null
                         ? null
                         : () => widget.onOpenAttachment!(attachment.localId),

@@ -4,6 +4,7 @@ import '../../../app/theme/ax_hologram_style.dart';
 import '../../../app/theme/timefit_conversation_visual.dart';
 import '../../../app/widgets/ax_hologram_chrome.dart';
 import '../../../app/widgets/ax_hologram_icon.dart';
+import '../../../app/widgets/ax_robot_flight.dart';
 import '../../home/presentation/widgets/timefit_loading_mark.dart';
 import '../application/conversation_list_controller.dart';
 import '../domain/conversation_summary.dart';
@@ -213,6 +214,7 @@ class _ConversationListScreenState extends State<ConversationListScreen> {
         backgroundColor: style.canvas,
         appBar: AxHologramHeader(
           onBack: onBack,
+          brandWaypoint: AxRobotWaypoint.list,
           trailing: SizedBox.square(
             dimension: touch,
             child: PopupMenuButton<_AxListAction>(
@@ -444,6 +446,8 @@ class _ConversationListScreenState extends State<ConversationListScreen> {
                       hintText: '채팅 검색',
                       hintStyle: style.type(16, 22, color: style.muted),
                       border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
                       isDense: true,
                       filled: false,
                       contentPadding: const EdgeInsets.symmetric(vertical: 11),
@@ -501,8 +505,8 @@ class _ConversationListScreenState extends State<ConversationListScreen> {
                 return ConversationListRow(
                   key: ValueKey(conversation.id),
                   conversation: conversation,
-                  updatedAtLabel: _formatLocalDate(
-                    conversation.updatedAt.toLocal(),
+                  updatedAtLabel: formatAxConversationDate(
+                    conversation.updatedAt,
                     now,
                   ),
                   onTap: () {
@@ -511,6 +515,7 @@ class _ConversationListScreenState extends State<ConversationListScreen> {
                     widget.onOpenConversation(conversation.id);
                   },
                   hologram: true,
+                  selected: conversation.id == widget.selectedConversationId,
                   endOfSection: index == conversations.length - 1,
                   trailing: _managing ? _rowMenu(conversation) : null,
                 );
@@ -538,8 +543,18 @@ class _ConversationListScreenState extends State<ConversationListScreen> {
       return _noResults();
     }
     return switch (_state.phase) {
-      ConversationListPhase.loading => const Center(
-        child: TimeFitLoadingMark(label: '대화 목록을 불러오는 중'),
+      ConversationListPhase.loading => Center(
+        child: TimeFitLoadingMark(
+          label: '대화 목록을 불러오는 중',
+          hologram: widget.hologram,
+        ),
+      ),
+      ConversationListPhase.empty when widget.hologram => AxHologramState(
+        title: '아직 대화가 없습니다',
+        message: '새 대화를 시작하면 이곳에서 다시 확인할 수 있습니다.',
+        actionLabel: '새 대화 시작',
+        onAction: widget.onNewConversation,
+        icon: AxGlyph.conversations,
       ),
       ConversationListPhase.empty => RefreshIndicator(
         onRefresh: widget.controller.refresh,
@@ -552,6 +567,12 @@ class _ConversationListScreenState extends State<ConversationListScreen> {
           secondaryActionLabel: widget.hologram ? null : '보관된 대화',
           onSecondaryAction: widget.hologram ? null : widget.onOpenArchive,
         ),
+      ),
+      ConversationListPhase.error when widget.hologram => AxHologramState(
+        title: _state.isOffline ? '오프라인 상태입니다' : '대화를 불러오지 못했습니다',
+        actionLabel: '다시 시도',
+        onAction: widget.controller.load,
+        icon: AxGlyph.alert,
       ),
       ConversationListPhase.error => RefreshIndicator(
         onRefresh: widget.controller.refresh,
@@ -569,16 +590,24 @@ class _ConversationListScreenState extends State<ConversationListScreen> {
     };
   }
 
-  Widget _noResults() => ConversationStatePanel(
-    compact: true,
-    title: '검색 결과가 없습니다',
-    message: '다른 대화 제목이나 메시지를 검색해 보세요.',
-    actionLabel: '검색 초기화',
-    onAction: widget.searchController!.clear,
-    secondaryActionLabel: widget.hologram ? null : '보관된 대화',
-    onSecondaryAction: widget.hologram ? null : widget.onOpenArchive,
-    icon: Icons.search_rounded,
-  );
+  Widget _noResults() => widget.hologram
+      ? AxHologramState(
+          title: '검색 결과가 없습니다',
+          message: '다른 대화 제목이나 메시지를 검색해 보세요.',
+          actionLabel: '검색 초기화',
+          onAction: widget.searchController!.clear,
+          icon: AxGlyph.search,
+        )
+      : ConversationStatePanel(
+          compact: true,
+          title: '검색 결과가 없습니다',
+          message: '다른 대화 제목이나 메시지를 검색해 보세요.',
+          actionLabel: '검색 초기화',
+          onAction: widget.searchController!.clear,
+          secondaryActionLabel: widget.hologram ? null : '보관된 대화',
+          onSecondaryAction: widget.hologram ? null : widget.onOpenArchive,
+          icon: Icons.search_rounded,
+        );
 
   List<ConversationSummary> _filteredConversations(String query) {
     final String normalized = query.trim().toLowerCase();
@@ -669,21 +698,6 @@ enum _AxListAction {
 
   final String label;
   final AxGlyph icon;
-}
-
-String _formatLocalDate(DateTime updated, DateTime now) {
-  String pair(int value) => value.toString().padLeft(2, '0');
-  if (DateUtils.isSameDay(updated, now)) {
-    return '${pair(updated.hour)}:${pair(updated.minute)}';
-  }
-  if (DateUtils.isSameDay(
-    updated,
-    DateTime(now.year, now.month, now.day - 1),
-  )) {
-    return '어제';
-  }
-  final date = '${pair(updated.month)}.${pair(updated.day)}';
-  return updated.year == now.year ? date : '${updated.year}.$date';
 }
 
 String _formatUpdatedAt(DateTime updatedAt, DateTime now) {

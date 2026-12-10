@@ -180,7 +180,7 @@ class _AxIconPainter extends CustomPainter {
         path.relativeLineTo(8.414, -8.586);
         arc(-5.657, -5.657, 4, clockwise: false, large: true);
         path.relativeLineTo(-8.379, 8.551);
-        arc(8.485, 8.485, 6, large: true);
+        arc(8.485, 8.485, 6, clockwise: false, large: true);
         path.relativeLineTo(8.379, -8.551);
       case AxGlyph.send:
         path

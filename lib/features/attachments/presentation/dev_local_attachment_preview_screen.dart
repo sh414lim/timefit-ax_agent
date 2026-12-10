@@ -4,6 +4,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:pdfx/pdfx.dart';
 
+import '../../../app/theme/ax_hologram_style.dart';
+import '../../../app/widgets/ax_hologram_chrome.dart';
+import '../../../app/widgets/ax_hologram_icon.dart';
+import '../../home/presentation/widgets/timefit_loading_mark.dart';
 import '../application/attachment_download_controller.dart';
 import '../application/dev_local_attachment_preview_controller.dart';
 
@@ -23,6 +27,7 @@ final class DevLocalAttachmentPreviewScreen extends StatefulWidget {
     this.pdfRenderer,
     this.pdfDocumentOpener,
     this.autoLoad = true,
+    this.hologramStaging,
     super.key,
   });
 
@@ -31,6 +36,7 @@ final class DevLocalAttachmentPreviewScreen extends StatefulWidget {
   final DevLocalFileRenderer? pdfRenderer;
   final DevLocalPdfDocumentOpener? pdfDocumentOpener;
   final bool autoLoad;
+  final bool? hologramStaging;
 
   @override
   State<DevLocalAttachmentPreviewScreen> createState() =>
@@ -73,6 +79,28 @@ final class _DevLocalAttachmentPreviewScreenState
     final String title = state is DevLocalPreviewReady
         ? state.displayName
         : '첨부 미리보기';
+    if (widget.hologramStaging case final staging?) {
+      final style = AxHologramStyle.of(context);
+      return AxHologramPageFrame(
+        staging: staging,
+        child: Scaffold(
+          backgroundColor: style.canvas,
+          appBar: AxHologramHeader(
+            title:
+                state is DevLocalPreviewReady &&
+                    state.kind == AttachmentPreviewKind.image
+                ? '이미지 미리보기'
+                : title,
+            backLabel: '미리보기 닫기',
+            onBack: () => Navigator.maybePop(context),
+          ),
+          body: SafeArea(
+            top: false,
+            child: _body(context, state, hologram: true),
+          ),
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         leading: Semantics(
@@ -108,46 +136,52 @@ final class _DevLocalAttachmentPreviewScreenState
     );
   }
 
-  Widget _body(BuildContext context, DevLocalPreviewState state) =>
-      switch (state) {
-        DevLocalPreviewLoading() => const Center(
-          child: CircularProgressIndicator(),
+  Widget _body(
+    BuildContext context,
+    DevLocalPreviewState state, {
+    bool hologram = false,
+  }) => switch (state) {
+    DevLocalPreviewLoading() => Center(
+      child: hologram
+          ? const TimeFitLoadingMark(label: '미리보기 불러오는 중', hologram: true)
+          : const CircularProgressIndicator(),
+    ),
+    DevLocalPreviewReady(:final file, :final kind) => switch (kind) {
+      AttachmentPreviewKind.image => Semantics(
+        key: const ValueKey<String>('local-image-preview-semantics'),
+        label: '이미지 미리보기, 확대 및 이동 가능',
+        container: true,
+        child: (widget.imageRenderer ?? _imageRenderer)(
+          context,
+          file,
+          widget.controller.reportRenderFailure,
         ),
-        DevLocalPreviewReady(:final file, :final kind) => switch (kind) {
-          AttachmentPreviewKind.image => Semantics(
-            key: const ValueKey<String>('local-image-preview-semantics'),
-            label: '이미지 미리보기, 확대 및 이동 가능',
-            container: true,
-            child: (widget.imageRenderer ?? _imageRenderer)(
-              context,
-              file,
-              widget.controller.reportRenderFailure,
-            ),
-          ),
-          AttachmentPreviewKind.pdf => Semantics(
-            key: const ValueKey<String>('local-pdf-preview-semantics'),
-            label: 'PDF 미리보기, 확대 및 이동 가능',
-            container: true,
-            child: widget.pdfRenderer != null
-                ? widget.pdfRenderer!(
-                    context,
-                    file,
-                    widget.controller.reportRenderFailure,
-                  )
-                : _pdfRenderer(
-                    context,
-                    file,
-                    widget.controller.reportRenderFailure,
-                    documentOpener:
-                        widget.pdfDocumentOpener ?? PdfDocument.openFile,
-                  ),
-          ),
-        },
-        DevLocalPreviewFailed(:final error) => _LocalPreviewError(
-          error: error,
-          onRetry: widget.controller.load,
-        ),
-      };
+      ),
+      AttachmentPreviewKind.pdf => Semantics(
+        key: const ValueKey<String>('local-pdf-preview-semantics'),
+        label: 'PDF 미리보기, 확대 및 이동 가능',
+        container: true,
+        child: widget.pdfRenderer != null
+            ? widget.pdfRenderer!(
+                context,
+                file,
+                widget.controller.reportRenderFailure,
+              )
+            : _pdfRenderer(
+                context,
+                file,
+                widget.controller.reportRenderFailure,
+                documentOpener:
+                    widget.pdfDocumentOpener ?? PdfDocument.openFile,
+              ),
+      ),
+    },
+    DevLocalPreviewFailed(:final error) => _LocalPreviewError(
+      error: error,
+      onRetry: widget.controller.load,
+      hologram: hologram,
+    ),
+  };
 }
 
 Widget _localOnlyBanner() => Semantics(
@@ -550,9 +584,14 @@ final class _GuardedPdfTexture extends PdfPageTexture {
 }
 
 final class _LocalPreviewError extends StatelessWidget {
-  const _LocalPreviewError({required this.error, required this.onRetry});
+  const _LocalPreviewError({
+    required this.error,
+    required this.onRetry,
+    this.hologram = false,
+  });
   final DevLocalPreviewError error;
   final VoidCallback onRetry;
+  final bool hologram;
 
   @override
   Widget build(BuildContext context) {
@@ -561,6 +600,18 @@ final class _LocalPreviewError extends StatelessWidget {
       DevLocalPreviewError.readFailed => '로컬 첨부 파일을 읽을 수 없습니다.',
       DevLocalPreviewError.unsupportedType => '지원하지 않는 첨부 형식입니다.',
     };
+    if (hologram) {
+      return Semantics(
+        container: true,
+        liveRegion: true,
+        child: AxHologramState(
+          title: message,
+          icon: AxGlyph.alert,
+          actionLabel: '다시 시도',
+          onAction: onRetry,
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Center(
