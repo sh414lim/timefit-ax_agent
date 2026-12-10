@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../../app/theme/ax_hologram_style.dart';
 import '../../../app/theme/timefit_conversation_visual.dart';
+import '../../../app/widgets/ax_hologram_chrome.dart';
+import '../../../app/widgets/ax_hologram_icon.dart';
+import '../../../app/widgets/ax_robot_flight.dart';
 
 import '../../home/presentation/widgets/timefit_loading_mark.dart';
 import '../application/chat_connection_controller.dart';
@@ -33,7 +37,9 @@ class ChatScreen extends StatefulWidget {
     this.savesLocallyOnly = false,
     this.connectionController,
     this.requestProgress,
+    this.onCheckRequestStatus,
     this.axBranding = false,
+    this.hologram = false,
     this.localModeLabel,
     super.key,
   }) : repository = null;
@@ -55,7 +61,9 @@ class ChatScreen extends StatefulWidget {
     this.savesLocallyOnly = false,
     this.connectionController,
     this.requestProgress,
+    this.onCheckRequestStatus,
     this.axBranding = false,
+    this.hologram = false,
     this.localModeLabel,
     super.key,
   }) : messages = null;
@@ -77,7 +85,12 @@ class ChatScreen extends StatefulWidget {
   final bool savesLocallyOnly;
   final ChatConnectionController? connectionController;
   final AxRequestProgress? requestProgress;
+
+  /// Look up the same request without submitting it again. Return true only
+  /// after obtaining authoritative newer state for the caller to present.
+  final Future<bool> Function(AxRequestProgress)? onCheckRequestStatus;
   final bool axBranding;
+  final bool hologram;
   final String? localModeLabel;
 
   @override
@@ -159,21 +172,32 @@ class _ChatScreenState extends State<ChatScreen> {
         widget.compactKeyboardLayout ||
         (hasVisibleConnectionBanner && mediaQuery.viewInsets.bottom > 0);
     return Scaffold(
-      backgroundColor: widget.axBranding ? visual.canvas : null,
-      appBar: AppBar(
-        backgroundColor: widget.axBranding ? visual.canvas : null,
-        foregroundColor: widget.axBranding ? visual.ink : null,
-        centerTitle: widget.axBranding ? false : null,
-        surfaceTintColor: widget.axBranding ? Colors.transparent : null,
-        toolbarHeight: constrainedKeyboardLayout ? 48 : null,
-        leading: widget.onBack == null
-            ? null
-            : BackButton(onPressed: widget.onBack),
-        title: Text(
-          widget.title,
-          style: widget.axBranding ? visual.roomTitle : null,
-        ),
-      ),
+      backgroundColor: widget.hologram
+          ? AxHologramStyle.of(context).canvas
+          : widget.axBranding
+          ? visual.canvas
+          : null,
+      appBar: widget.hologram
+          ? AxHologramHeader(
+              title: widget.title,
+              onBack: widget.onBack,
+              room: true,
+              brandWaypoint: AxRobotWaypoint.room,
+            )
+          : AppBar(
+              backgroundColor: widget.axBranding ? visual.canvas : null,
+              foregroundColor: widget.axBranding ? visual.ink : null,
+              centerTitle: widget.axBranding ? false : null,
+              surfaceTintColor: widget.axBranding ? Colors.transparent : null,
+              toolbarHeight: constrainedKeyboardLayout ? 48 : null,
+              leading: widget.onBack == null
+                  ? null
+                  : BackButton(onPressed: widget.onBack),
+              title: Text(
+                widget.title,
+                style: widget.axBranding ? visual.roomTitle : null,
+              ),
+            ),
       body: SafeArea(
         child: hasVisibleConnectionBanner && mediaQuery.viewInsets.bottom > 0
             ? _buildScrollableConstrainedBody(
@@ -249,6 +273,7 @@ class _ChatScreenState extends State<ChatScreen> {
       compactKeyboardLayout: compactKeyboardLayout,
       savesLocallyOnly: widget.savesLocallyOnly,
       axBranding: widget.axBranding,
+      hologram: widget.hologram,
     ),
   );
 
@@ -257,16 +282,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _buildBody() {
     if (widget.status == ChatScreenStatus.accessRevoked) {
-      return const _ChatState(
-        title: '대화에 접근할 수 없습니다',
-        message: '대화 접근 권한이 변경되었습니다.',
-      );
+      return _chatState(title: '대화에 접근할 수 없습니다', message: '대화 접근 권한이 변경되었습니다.');
     }
     if (widget.status == ChatScreenStatus.error) {
-      return const _ChatState(
-        title: '메시지를 표시하지 못했습니다',
-        message: '잠시 후 다시 시도해 주세요.',
-      );
+      return _chatState(title: '메시지를 표시하지 못했습니다', message: '잠시 후 다시 시도해 주세요.');
     }
     return StreamBuilder<List<ChatMessage>>(
       // Never paint the previous room's stream snapshot while the next room
@@ -276,51 +295,59 @@ class _ChatScreenState extends State<ChatScreen> {
       builder:
           (BuildContext context, AsyncSnapshot<List<ChatMessage>> snapshot) {
             if (snapshot.hasError) {
-              return const _ChatState(
+              return _chatState(
                 title: '메시지를 표시하지 못했습니다',
                 message: '저장된 메시지 스트림을 확인해 주세요.',
               );
             }
             if (!snapshot.hasData) {
-              return const Center(
-                child: TimeFitLoadingMark(label: '메시지를 불러오는 중'),
+              return Center(
+                child: TimeFitLoadingMark(
+                  label: '메시지를 불러오는 중',
+                  hologram: widget.hologram,
+                ),
               );
             }
             final List<ChatMessage> ordered = _ordered(snapshot.requireData);
             if (ordered.isEmpty) {
-              return const _ChatState(
+              return _chatState(
                 title: '아직 메시지가 없습니다',
                 message: '이 대화의 첫 메시지를 기다리고 있습니다.',
+                icon: AxGlyph.message,
               );
             }
             final progress = widget.requestProgress;
+            final scopedProgress =
+                progress != null &&
+                    progress.conversationId == widget.conversationId
+                ? progress
+                : null;
             final list = MessageList(
               key: ValueKey<String>(
                 'message-list-${widget.conversationId ?? 'direct'}',
               ),
               messages: ordered,
               axBranding: widget.axBranding,
+              hologram: widget.hologram,
+              requestProgress: widget.hologram ? scopedProgress : null,
+              onCheckRequestStatus: widget.onCheckRequestStatus,
               scrollController: widget.scrollController,
               onRetry: _matchingComposer?.retry,
               historyState: _matchingHistory?.state,
               onTopDistance: _matchingHistory?.onTopDistance,
               onHistoryRetry: _matchingHistory?.retry,
             );
-            final scopedProgress =
-                progress != null &&
-                    progress.conversationId == widget.conversationId &&
-                    ordered.any(
-                      (message) =>
-                          message.isMine &&
-                          message.clientMessageId == progress.requestId,
-                    )
-                ? progress
-                : null;
+            if (widget.hologram) return list;
             if (!widget.axBranding && progress == null) return list;
             return Column(
               children: <Widget>[
                 Expanded(child: list),
-                if (scopedProgress case final entry?)
+                if (scopedProgress case final entry?
+                    when ordered.any(
+                      (message) =>
+                          message.isMine &&
+                          message.clientMessageId == entry.requestId,
+                    ))
                   switch (entry.stage) {
                     AxRequestStage.providerStarted => AxThinkingBubble(
                       key: ValueKey(entry.requestId),
@@ -328,6 +355,9 @@ class _ChatScreenState extends State<ChatScreen> {
                     AxRequestStage.accepted => const AxRequestNotice('답변 대기 중'),
                     AxRequestStage.uncertain => const AxRequestNotice(
                       '연결이 끊겼어요 · 상태 확인 중',
+                    ),
+                    AxRequestStage.deliveryUnknown => const AxRequestNotice(
+                      '전송 여부를 확인할 수 없어요',
                     ),
                     AxRequestStage.failed => const AxRequestNotice(
                       '답변을 받지 못했어요',
@@ -339,6 +369,14 @@ class _ChatScreenState extends State<ChatScreen> {
           },
     );
   }
+
+  Widget _chatState({
+    required String title,
+    required String message,
+    AxGlyph icon = AxGlyph.alert,
+  }) => widget.hologram
+      ? AxHologramState(title: title, message: message, icon: icon)
+      : _ChatState(title: title, message: message);
 
   ComposerController? get _matchingComposer {
     final ComposerController? composer = widget.composerController;

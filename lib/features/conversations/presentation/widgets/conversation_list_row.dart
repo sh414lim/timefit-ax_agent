@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../../../app/theme/ax_hologram_style.dart';
 import '../../../../app/theme/timefit_conversation_visual.dart';
+import '../../../../app/widgets/ax_hologram_icon.dart';
 
 import '../../../home/presentation/widgets/brand_asset_slot.dart';
 import '../../domain/conversation_summary.dart';
@@ -13,6 +15,8 @@ class ConversationListRow extends StatelessWidget {
     this.trailing,
     this.showAvatar = false,
     this.selected = false,
+    this.hologram = false,
+    this.endOfSection = false,
     super.key,
   });
 
@@ -22,6 +26,8 @@ class ConversationListRow extends StatelessWidget {
   final Widget? trailing;
   final bool showAvatar;
   final bool selected;
+  final bool hologram;
+  final bool endOfSection;
 
   @override
   Widget build(BuildContext context) {
@@ -31,6 +37,7 @@ class ConversationListRow extends StatelessWidget {
       if (conversation.displayPreview.isNotEmpty) conversation.displayPreview,
       updatedAtLabel,
     ].join(', ');
+    if (hologram) return _buildHologram(context, semanticLabel);
 
     final Widget rowButton = Semantics(
       button: true,
@@ -131,4 +138,104 @@ class ConversationListRow extends StatelessWidget {
             ),
     );
   }
+
+  Widget _buildHologram(BuildContext context, String semanticLabel) {
+    final style = AxHologramStyle.of(context);
+    final panel = Semantics(
+      button: true,
+      selected: selected ? true : null,
+      label: semanticLabel,
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          color: selected ? style.selection : null,
+          constraints: const BoxConstraints(minHeight: 75),
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          child: Row(
+            spacing: 11,
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: style.tone(0xFFDEEAFF, 0xFF233C6B),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: AxHologramIcon(
+                  AxGlyph.message,
+                  color: style.tone(0xFF2253C5, 0xFFA8CAFF),
+                  size: 17,
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    Text(
+                      conversation.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: style.type(15, 20, weight: 700),
+                    ),
+                    if (conversation.displayPreview.isNotEmpty)
+                      Text(
+                        conversation.displayPreview,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: style.type(12, 16, color: style.muted),
+                      ),
+                  ],
+                ),
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 100),
+                child: Text(
+                  updatedAtLabel,
+                  textAlign: TextAlign.end,
+                  style: style.type(12, 16, color: style.muted),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: endOfSection
+            ? null
+            : Border(bottom: BorderSide(color: style.line)),
+      ),
+      child: trailing == null
+          ? panel
+          : Row(
+              spacing: 48 - AxHologramStyle.touchSize(context),
+              children: [
+                Expanded(child: panel),
+                trailing!,
+              ],
+            ),
+    );
+  }
+}
+
+String formatAxConversationDate(DateTime updatedAt, DateTime now) {
+  final updated = updatedAt.toLocal();
+  final today = now.toLocal();
+  String pair(int value) => value.toString().padLeft(2, '0');
+  if (DateUtils.isSameDay(updated, today)) {
+    return '${pair(updated.hour)}:${pair(updated.minute)}';
+  }
+  if (DateUtils.isSameDay(
+    updated,
+    DateTime(today.year, today.month, today.day - 1),
+  )) {
+    return '어제';
+  }
+  final date = '${pair(updated.month)}.${pair(updated.day)}';
+  return updated.year == today.year ? date : '${updated.year}.$date';
 }

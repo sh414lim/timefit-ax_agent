@@ -27,6 +27,7 @@ dependencies:
   flutter_local_notifications: 17.2.4
   connectivity_plus: 6.1.5
   path_provider: 2.1.5
+  shared_preferences: 2.5.5
   path: 1.9.1
   crypto: 3.0.7
   characters: 1.4.0
@@ -46,3 +47,12 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/ax_hologram/Pretendard-OFL.txt
+    - assets/ax_hologram/Lucide-LICENSE.txt
+  shaders:
+    - shaders/ax_robot.frag
+  fonts:
+    - family: AxPretendard
+      fonts:
+        - asset: assets/ax_hologram/PretendardVariable.ttf

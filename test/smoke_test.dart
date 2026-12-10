@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timefit_native/app/widgets/ax_hologram_chrome.dart';
 import 'package:timefit_native/core/database/app_database.dart';
 import 'package:timefit_native/src/app_environment.dart';
 import 'package:timefit_native/src/bootstrap_app.dart';
@@ -30,8 +31,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('개발용 로컬 모드 · 로그인/서버 연결 없음'), findsNothing);
-    expect(find.text('데모'), findsWidgets);
+    final environment = find.byType(AxHologramEnvironment);
+    expect(environment, findsOneWidget);
+    expect(tester.widget<AxHologramEnvironment>(environment).staging, isFalse);
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());

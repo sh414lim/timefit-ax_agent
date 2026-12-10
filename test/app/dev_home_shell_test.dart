@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:timefit_native/app/app.dart';
 import 'package:timefit_native/core/database/app_database.dart';
-import 'package:timefit_native/features/home/presentation/demo_home_action.dart';
 import 'package:timefit_native/features/home/presentation/home_screen.dart';
 import 'package:timefit_native/src/app_environment.dart';
 
@@ -65,7 +64,7 @@ void main() {
   ) async {
     final (_, disposed) = await _mount(tester);
     await tester.enterText(find.byType(TextField), 'HOME MEMORY QA');
-    await tester.tap(find.byTooltip('메뉴 샘플'));
+    await tester.tap(find.byTooltip('채팅 목록'));
     await _settle(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(BackButton));
@@ -154,7 +153,7 @@ void main() {
       );
       tester.testTextInput.updateEditingValue(value);
       await tester.pump();
-      final action = find.text(DemoHomeAction.costAnalysis.label);
+      final action = find.text('비용 분석');
       await tester.ensureVisible(action);
       await tester.pumpAndSettle();
 

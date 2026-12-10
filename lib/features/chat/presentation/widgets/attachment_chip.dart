@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../../app/theme/ax_hologram_style.dart';
+
 import '../../application/composer_controller.dart';
 
 class ComposerAttachmentChip extends StatelessWidget {
@@ -8,6 +10,7 @@ class ComposerAttachmentChip extends StatelessWidget {
     this.onRemoveFailed,
     this.onRemoveQueued,
     this.onOpen,
+    this.hologram = false,
     super.key,
   });
 
@@ -15,9 +18,11 @@ class ComposerAttachmentChip extends StatelessWidget {
   final VoidCallback? onRemoveFailed;
   final VoidCallback? onRemoveQueued;
   final VoidCallback? onOpen;
+  final bool hologram;
 
   @override
   Widget build(BuildContext context) {
+    final style = AxHologramStyle.of(context);
     final label = switch (attachment.state) {
       ComposerAttachmentState.queued => '대기 중',
       ComposerAttachmentState.uploading => '업로드 중',
@@ -35,8 +40,15 @@ class ComposerAttachmentChip extends StatelessWidget {
     final bool canRemove = remove != null;
     return Material(
       key: ValueKey<String>('attachment-${attachment.localId}'),
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      shape: const StadiumBorder(),
+      color: hologram
+          ? style.fill
+          : Theme.of(context).colorScheme.surfaceContainerHighest,
+      shape: hologram
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(13),
+              side: BorderSide(color: style.line),
+            )
+          : const StadiumBorder(),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 44),

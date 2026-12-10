@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/observability/observability_boundary.dart';
 import '../features/attachments/application/attachment_picker.dart';
@@ -46,15 +50,56 @@ class TimeFitApp extends StatefulWidget {
 }
 
 class _TimeFitAppState extends State<TimeFitApp> {
+  static const _axDarkModeKey = 'timefit.ax.dark_mode';
+
   GoRouter? _router;
+  bool _axDarkMode = true;
+  bool _axThemeChanged = false;
   late final DevLocalAttachmentObservability _defaultAttachmentObservability =
       _createDefaultAttachmentObservability();
+
+  bool get _usesHologram =>
+      widget.environment == AppEnvironment.staging ||
+      (widget.environment == AppEnvironment.dev &&
+          widget.devChatExperienceEnabled);
 
   @override
   void initState() {
     super.initState();
     if (widget.environment == AppEnvironment.production) {
       _router = createTimeFitRouter(widget.environment);
+    }
+    if (_usesHologram) unawaited(_restoreAxTheme());
+  }
+
+  Future<void> _restoreAxTheme() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (!mounted || _axThemeChanged) return;
+      if (preferences.get(_axDarkModeKey) == false) {
+        setState(() => _axDarkMode = false);
+      }
+    } on PlatformException {
+      // Keep the default if local preferences cannot be read.
+    } on MissingPluginException {
+      // Preferences are optional in engines without the platform plugin.
+    }
+  }
+
+  void _setAxTheme(bool dark) {
+    _axThemeChanged = true;
+    setState(() => _axDarkMode = dark);
+    unawaited(_saveAxTheme(dark));
+  }
+
+  Future<void> _saveAxTheme(bool dark) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setBool(_axDarkModeKey, dark);
+    } on PlatformException {
+      // The selected theme still applies for this session.
+    } on MissingPluginException {
+      // The selected theme still applies for this session.
     }
   }
 
@@ -73,7 +118,11 @@ class _TimeFitAppState extends State<TimeFitApp> {
         debugShowCheckedModeBanner: isDev,
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),
-        themeMode: ThemeMode.system,
+        themeMode: !_usesHologram
+            ? ThemeMode.system
+            : _axDarkMode
+            ? ThemeMode.dark
+            : ThemeMode.light,
         title: widget.environment.displayName,
         builder: widget.showLaunchSplash ? _coverLaunch : null,
         home: isDev
@@ -89,10 +138,12 @@ class _TimeFitAppState extends State<TimeFitApp> {
                     widget.devAttachmentObservability ??
                     _defaultAttachmentObservability,
                 disposalObserver: widget.devDisposalObserver,
+                onDarkModeChanged: _setAxTheme,
               )
             : DevChatShell.staging(
                 key: const ValueKey(AppEnvironment.staging),
                 disposalObserver: widget.stagingDisposalObserver,
+                onDarkModeChanged: _setAxTheme,
               ),
       );
     }
@@ -109,6 +160,7 @@ class _TimeFitAppState extends State<TimeFitApp> {
 
   Widget _coverLaunch(BuildContext context, Widget? child) => TimeFitLaunchGate(
     firstFrameRasterized: widget.launchFirstFrameRasterized,
+    hologram: _usesHologram,
     child: child ?? const SizedBox.shrink(),
   );
 }
