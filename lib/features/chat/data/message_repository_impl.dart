@@ -20,21 +20,28 @@ final class MessageRepositoryImpl implements MessageRepository {
   List<ChatMessage> _map(List<LocalMessage> rows) =>
       List.unmodifiable(rows.map(_mapMessage));
 
-  ChatMessage _mapMessage(LocalMessage row, [String? errorCode]) => ChatMessage(
-    clientMessageId: row.clientMessageId,
-    sequence: row.sequence,
-    body: row.bodyText ?? '',
-    displayedAt: (row.serverCreatedAt ?? row.clientCreatedAt).toUtc(),
-    isMine: row.senderKind == 'user',
-    deliveryState: MessageDeliveryState.values.byName(row.deliveryState),
-    requestStatus: switch (errorCode) {
-      'production_message_invalid' => ChatRequestStatus.inputRejected,
-      'production_response_pending' => ChatRequestStatus.responsePending,
-      'production_provider_rejected' => ChatRequestStatus.providerRejected,
-      'production_dispatch_unknown' => ChatRequestStatus.dispatchUnknown,
-      _ => null,
-    },
-  );
+  ChatMessage _mapMessage(LocalMessage row, [String? errorCode]) {
+    final grounded =
+        row.senderKind == 'system' &&
+        row.messageKind == 'system' &&
+        row.localId.startsWith(groundedMessageIdPrefix);
+    return ChatMessage(
+      clientMessageId: row.clientMessageId,
+      sequence: row.sequence,
+      body: grounded ? '' : row.bodyText ?? '',
+      displayedAt: (row.serverCreatedAt ?? row.clientCreatedAt).toUtc(),
+      isMine: row.senderKind == 'user',
+      deliveryState: MessageDeliveryState.values.byName(row.deliveryState),
+      groundingRequestId: grounded ? row.bodyText : null,
+      requestStatus: switch (errorCode) {
+        'production_message_invalid' => ChatRequestStatus.inputRejected,
+        'production_response_pending' => ChatRequestStatus.responsePending,
+        'production_provider_rejected' => ChatRequestStatus.providerRejected,
+        'production_dispatch_unknown' => ChatRequestStatus.dispatchUnknown,
+        _ => null,
+      },
+    );
+  }
 
   List<ChatMessage> _mapProduction(
     List<({LocalMessage message, String? errorCode})> rows,

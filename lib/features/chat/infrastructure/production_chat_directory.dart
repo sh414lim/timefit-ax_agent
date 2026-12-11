@@ -131,7 +131,8 @@ final class ProductionChatDirectory {
 
 /// Discover afresh for each exchange. The original scope and request ID pass
 /// through unchanged; all durable receipt/checkpoint logic stays in Outbox.
-final class DirectoryProductionChatApi implements ProductionChatApi {
+final class DirectoryProductionChatApi
+    implements ProductionChatApi, GroundedChatApi {
   DirectoryProductionChatApi({required this.resolve, required this.transport});
   final Future<Uri> Function() resolve;
   final ProductionChatApi Function(Uri origin) transport;
@@ -146,4 +147,21 @@ final class DirectoryProductionChatApi implements ProductionChatApi {
     String id,
     String body,
   ) async => transport(await resolve()).send(scope, id, body);
+
+  @override
+  Future<String?> openGrounding(
+    ProductionChatScope scope,
+    String requestId,
+    String reference,
+  ) async {
+    final client = transport(await resolve());
+    if (client is! GroundedChatApi) {
+      throw const ProductionChatFailure('production_grounding_unavailable');
+    }
+    return (client as GroundedChatApi).openGrounding(
+      scope,
+      requestId,
+      reference,
+    );
+  }
 }

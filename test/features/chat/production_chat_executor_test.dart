@@ -212,6 +212,32 @@ void main() {
   );
 
   test(
+    'grounded completion caches only the reference and original request',
+    () async {
+      api.result = ProductionChatTurn(
+        sequence: 1,
+        requestId: requestId,
+        assistantId: assistantId,
+        bodySha256: productionBodyDigest('질문'),
+        state: 'complete',
+        answer: null,
+        groundingRef: assistantId,
+      );
+      await worker().wake();
+      await worker().wake();
+      expect(api.lookups, 1);
+      expect(api.sends, 0);
+      final rows = await db.messageDao.readTimeline(conversationId);
+      expect(rows.last.localId, 'production-grounded:$assistantId');
+      expect(rows.last.bodyText, requestId);
+      final repository = MessageRepositoryImpl(database: db);
+      final cached = await repository.readCachedMessages(conversationId);
+      expect(cached.last.groundingRequestId, requestId);
+      expect(cached.last.body, isEmpty);
+    },
+  );
+
+  test(
     'unknown command outcome persists quarantine across DB close and reopen',
     () async {
       final dir = await Directory.systemTemp.createTemp('production-outbox-');

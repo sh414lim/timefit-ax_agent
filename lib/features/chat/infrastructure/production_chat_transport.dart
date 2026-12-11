@@ -48,14 +48,20 @@ String _encodeChatCommand(
   String requestId,
   String conversationId, {
   String? body,
-  required bool supportsRejection,
+  String? groundingRef,
+  required int resultVersion,
 }) => jsonEncode(<String, Object>{
   'protocolVersion': 1,
-  'type': body == null ? 'chat.lookup' : 'chat.send',
+  'type': groundingRef != null
+      ? 'chat.grounding'
+      : body == null
+      ? 'chat.lookup'
+      : 'chat.send',
   'requestId': requestId,
   'sessionId': conversationId,
   if (body != null) 'message': body,
-  if (supportsRejection) 'resultContractVersion': 2,
+  if (groundingRef != null) 'groundingRef': groundingRef,
+  if (resultVersion > 1) 'resultContractVersion': resultVersion,
 });
 
 bool productionChatSendFitsFrame(String body) =>
@@ -65,7 +71,7 @@ bool productionChatSendFitsFrame(String body) =>
             _exampleChatId,
             _exampleChatId,
             body: body.trim(),
-            supportsRejection: true,
+            resultVersion: 3,
           ),
         )
         .length <=
@@ -86,6 +92,7 @@ final class ProductionChatTurn {
     required this.bodySha256,
     required this.state,
     this.answer,
+    this.groundingRef,
   });
 
   final int sequence;
@@ -94,16 +101,20 @@ final class ProductionChatTurn {
   final String bodySha256;
   final String state;
   final String? answer;
+  final String? groundingRef;
 
   static ProductionChatTurn decode(
     Object? raw,
     String requestId, {
     bool supportsRejection = false,
+    bool supportsGrounding = false,
   }) {
     if (raw is! Map<String, dynamic>) {
       throw const FormatException('Invalid chat turn');
     }
     final complete = raw['state'] == 'complete';
+    final grounding =
+        supportsGrounding && complete && raw.containsKey('groundingRef');
     final expected = <String>{
       'sequence',
       'clientMessageId',
@@ -111,7 +122,7 @@ final class ProductionChatTurn {
       'assistantMessageId',
       'bodySha256',
       'state',
-      if (complete) 'answer',
+      if (complete) grounding ? 'groundingRef' : 'answer',
     };
     final sequence = raw['sequence'];
     final assistantId = raw['assistantMessageId'];
@@ -134,7 +145,9 @@ final class ProductionChatTurn {
           'dispatch_unknown',
           if (supportsRejection) 'provider_rejected',
         }.contains(raw['state']) ||
+        (grounding && raw['groundingRef'] != assistantId) ||
         (complete &&
+            !grounding &&
             (answer is! String ||
                 answer.isEmpty ||
                 utf8.encode(answer).length > 6000))) {
@@ -147,7 +160,8 @@ final class ProductionChatTurn {
       assistantId: assistantId,
       bodySha256: digest,
       state: raw['state']! as String,
-      answer: complete ? answer! as String : null,
+      answer: complete && !grounding ? answer! as String : null,
+      groundingRef: grounding ? assistantId : null,
     );
   }
 }
@@ -164,9 +178,18 @@ abstract interface class ProductionChatApi {
   );
 }
 
+abstract interface class GroundedChatApi {
+  Future<String?> openGrounding(
+    ProductionChatScope scope,
+    String requestId,
+    String reference,
+  );
+}
+
 /// Explicit HTTPS/WSS adapter. Nothing imports or enables this from app startup.
 /// The composition owns login, endpoint discovery and authenticated DB isolation.
-final class ProductionChatTransport implements ProductionChatApi {
+final class ProductionChatTransport
+    implements ProductionChatApi, GroundedChatApi {
   ProductionChatTransport({
     required this.origin,
     required Set<String> allowedHosts,
@@ -192,7 +215,18 @@ final class ProductionChatTransport implements ProductionChatApi {
   Future<ProductionChatTurn?> lookup(
     ProductionChatScope scope,
     String requestId,
-  ) => _exchange(scope, requestId);
+  ) async => await _exchange(scope, requestId) as ProductionChatTurn?;
+
+  @override
+  Future<String?> openGrounding(
+    ProductionChatScope scope,
+    String requestId,
+    String reference,
+  ) async {
+    requireChatUuid(reference);
+    return await _exchange(scope, requestId, groundingRef: reference)
+        as String?;
+  }
 
   @override
   Future<ProductionChatTurn> send(
@@ -203,16 +237,19 @@ final class ProductionChatTransport implements ProductionChatApi {
     if (!isValidProductionChatBody(body)) {
       throw const ProductionChatFailure('production_message_invalid');
     }
-    final value = await _exchange(scope, requestId, body: body.trim());
+    final value =
+        await _exchange(scope, requestId, body: body.trim())
+            as ProductionChatTurn?;
     if (value == null)
       throw const ProductionChatFailure('production_response_invalid');
     return value;
   }
 
-  Future<ProductionChatTurn?> _exchange(
+  Future<Object?> _exchange(
     ProductionChatScope scope,
     String requestId, {
     String? body,
+    String? groundingRef,
   }) async {
     requireChatUuid(requestId);
     final deadline = Stopwatch()..start();
@@ -317,13 +354,20 @@ final class ProductionChatTransport implements ProductionChatApi {
         throw const FormatException('Invalid production ready');
       }
       requireProductionAuthorityRevision(scope, readyPayload);
-      final supportsRejection = readyPayload['resultContractVersion'] == 2;
+      final advertised = readyPayload['resultContractVersion'];
+      final version = advertised is int && (advertised == 2 || advertised == 3)
+          ? advertised
+          : 1;
+      if (groundingRef != null && version != 3) {
+        throw const ProductionChatFailure('production_grounding_unavailable');
+      }
       remaining();
       final command = _encodeChatCommand(
         requestId,
         scope.conversationId,
         body: body,
-        supportsRejection: supportsRejection,
+        groundingRef: groundingRef,
+        resultVersion: version,
       );
       if (utf8.encode(command).length > _productionFrameByteLimit) {
         throw const ProductionChatFailure('production_message_invalid');
@@ -339,6 +383,20 @@ final class ProductionChatTransport implements ProductionChatApi {
           throw const FormatException('Chat scope mismatch');
         }
         final payload = event['payload']! as Map<String, dynamic>;
+        if (groundingRef != null) {
+          final answer = payload['answer'];
+          if (event['type'] != 'chat.grounding_status' ||
+              payload.length != 2 ||
+              !payload.containsKey('answer') ||
+              payload['groundingRef'] != groundingRef ||
+              (answer != null &&
+                  (answer is! String ||
+                      answer.isEmpty ||
+                      utf8.encode(answer).length > 6000))) {
+            throw const FormatException('Invalid grounding result');
+          }
+          return answer;
+        }
         if (body == null) {
           if (event['type'] != 'chat.status' ||
               payload.length != 1 ||
@@ -350,13 +408,15 @@ final class ProductionChatTransport implements ProductionChatApi {
               : ProductionChatTurn.decode(
                   payload['turn'],
                   requestId,
-                  supportsRejection: supportsRejection,
+                  supportsRejection: version >= 2,
+                  supportsGrounding: version == 3,
                 );
         }
         final turn = ProductionChatTurn.decode(
           payload['turn'],
           requestId,
-          supportsRejection: supportsRejection,
+          supportsRejection: version >= 2,
+          supportsGrounding: version == 3,
         );
         if (turn.bodySha256 != productionBodyDigest(body)) {
           throw const FormatException('Chat body mismatch');
@@ -373,7 +433,7 @@ final class ProductionChatTransport implements ProductionChatApi {
             !((event['type'] == 'chat.completed' && turn.state == 'complete') ||
                 (event['type'] == 'chat.dispatch_unknown' &&
                     turn.state == 'dispatch_unknown') ||
-                (supportsRejection &&
+                (version >= 2 &&
                     event['type'] == 'chat.provider_rejected' &&
                     turn.state == 'provider_rejected'))) {
           throw const FormatException('Chat identity changed');

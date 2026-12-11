@@ -38,6 +38,7 @@ class ChatScreen extends StatefulWidget {
     this.connectionController,
     this.requestProgress,
     this.onCheckRequestStatus,
+    this.onOpenGrounding,
     this.axBranding = false,
     this.hologram = false,
     this.localModeLabel,
@@ -62,6 +63,7 @@ class ChatScreen extends StatefulWidget {
     this.connectionController,
     this.requestProgress,
     this.onCheckRequestStatus,
+    this.onOpenGrounding,
     this.axBranding = false,
     this.hologram = false,
     this.localModeLabel,
@@ -89,6 +91,7 @@ class ChatScreen extends StatefulWidget {
   /// Look up the same request without submitting it again. Return true only
   /// after obtaining authoritative newer state for the caller to present.
   final Future<bool> Function(AxRequestProgress)? onCheckRequestStatus;
+  final OpenGrounding? onOpenGrounding;
   final bool axBranding;
   final bool hologram;
   final String? localModeLabel;
@@ -331,6 +334,9 @@ class _ChatScreenState extends State<ChatScreen> {
               hologram: widget.hologram,
               requestProgress: widget.hologram ? scopedProgress : null,
               onCheckRequestStatus: widget.onCheckRequestStatus,
+              onOpenGrounding: _connectionController?.state.showBanner == true
+                  ? null
+                  : widget.onOpenGrounding,
               scrollController: widget.scrollController,
               onRetry: _matchingComposer?.retry,
               historyState: _matchingHistory?.state,

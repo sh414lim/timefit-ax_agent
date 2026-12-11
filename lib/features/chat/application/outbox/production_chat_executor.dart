@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/daos/message_dao.dart';
 import '../../../../core/database/local_repository_session.dart';
+import '../../domain/chat_message.dart';
 import '../../infrastructure/production_chat_transport.dart';
 import '../send_message.dart';
 import 'command_executor.dart';
@@ -147,11 +148,16 @@ final class ProductionChatExecutor implements CommandExecutor {
               ..where((row) => row.localId.equals(command.id)))
             .write(const LocalMessagesCompanion(deliveryState: Value('sent')));
         if (receipt.state == 'complete') {
+          final grounded = receipt.groundingRef != null;
+          final storedBody = grounded ? command.id : receipt.answer;
+          final storedKind = grounded ? 'system' : 'text';
           final existing =
               await (_database.select(_database.localMessages)
                     ..where((row) => row.serverId.equals(receipt.assistantId)))
                   .getSingleOrNull();
-          if (existing != null && existing.bodyText != receipt.answer) {
+          if (existing != null &&
+              (existing.bodyText != storedBody ||
+                  existing.messageKind != storedKind)) {
             throw const CanonicalIdentityConflict('Assistant body changed');
           }
           await _database.messageDao.upsertCanonical(
@@ -163,11 +169,13 @@ final class ProductionChatExecutor implements CommandExecutor {
               // Local schema v1 calls every non-user bubble "system". This
               // rendering value grants no provider/system instruction authority.
               senderKind: 'system',
-              bodyText: receipt.answer,
-              messageKind: 'text',
+              bodyText: storedBody,
+              messageKind: storedKind,
               serverCreatedAt: clock(),
             ),
-            fallbackLocalId: 'production-assistant:${receipt.assistantId}',
+            fallbackLocalId: grounded
+                ? '$groundedMessageIdPrefix${receipt.assistantId}'
+                : 'production-assistant:${receipt.assistantId}',
             fallbackClientCreatedAt: clock(),
           );
         }

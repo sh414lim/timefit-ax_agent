@@ -116,6 +116,17 @@ final class AuthenticatedChatResources {
   bool get usable => _valid && isCurrentSession();
   DateTime _clock() => DateTime.now().toUtc();
 
+  Future<String?> openGrounding(String requestId, String reference) async {
+    final transport = api;
+    if (!usable || !_foreground || transport is! GroundedChatApi) return null;
+    final answer = await (transport as GroundedChatApi).openGrounding(
+      grant.scope,
+      requestId,
+      reference,
+    );
+    return usable && _foreground ? answer : null;
+  }
+
   OutboxWorker _newWorker() => OutboxWorker(
     dao: database.outboxDao,
     scope: directory.path,

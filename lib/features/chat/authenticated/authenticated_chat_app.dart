@@ -141,6 +141,7 @@ class _AuthenticatedChatAppState extends State<AuthenticatedChatApp>
                         conversationId: resources.grant.scope.conversationId,
                         composerController: resources.composer,
                         connectionController: resources.connection,
+                        onOpenGrounding: resources.openGrounding,
                         axBranding: true,
                       ),
                     ),
