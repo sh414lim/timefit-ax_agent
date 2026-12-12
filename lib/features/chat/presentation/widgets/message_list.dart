@@ -9,6 +9,7 @@ import '../../application/history_controller.dart';
 import '../../domain/chat_message.dart';
 import 'ax_reply_progress.dart';
 import 'ax_thinking_bubble.dart';
+import 'grounding_result.dart';
 import 'message_bubble.dart';
 
 class MessageList extends StatefulWidget {
@@ -23,6 +24,7 @@ class MessageList extends StatefulWidget {
     this.hologram = false,
     this.requestProgress,
     this.onCheckRequestStatus,
+    this.onOpenGrounding,
     super.key,
   });
 
@@ -31,6 +33,7 @@ class MessageList extends StatefulWidget {
   final bool hologram;
   final AxRequestProgress? requestProgress;
   final Future<bool> Function(AxRequestProgress)? onCheckRequestStatus;
+  final OpenGrounding? onOpenGrounding;
   final ScrollController? scrollController;
   final Future<bool> Function(String clientMessageId)? onRetry;
   final HistoryState? historyState;
@@ -282,13 +285,21 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
                       branded: widget.axBranding,
                       hologram: hologram,
                     ),
-                  MessageBubble(
-                    message: message,
-                    onRetry: widget.onRetry,
-                    axBranding: widget.axBranding,
-                    hologram: hologram,
-                    requestStage: matching?.stage,
-                  ),
+                  if (message.groundingRequestId case final requestId?)
+                    GroundingResult(
+                      key: ValueKey((requestId, message.clientMessageId)),
+                      requestId: requestId,
+                      reference: message.clientMessageId,
+                      open: widget.onOpenGrounding,
+                    )
+                  else
+                    MessageBubble(
+                      message: message,
+                      onRetry: widget.onRetry,
+                      axBranding: widget.axBranding,
+                      hologram: hologram,
+                      requestStage: matching?.stage,
+                    ),
                   if (hologram &&
                       stage != null &&
                       stage != AxRequestStage.completed) ...[

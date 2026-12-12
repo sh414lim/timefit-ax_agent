@@ -105,4 +105,42 @@ void main() {
       }
     },
   );
+
+  test('grounded turns accept a reference only with the new contract', () {
+    const request = '11111111-1111-4111-8111-111111111111';
+    const reference = '22222222-2222-4222-8222-222222222222';
+    final payload = <String, dynamic>{
+      'sequence': 1,
+      'clientMessageId': request,
+      'clientRequestId': request,
+      'assistantMessageId': reference,
+      'bodySha256': productionBodyDigest('오늘 근무 일정'),
+      'state': 'complete',
+      'groundingRef': reference,
+    };
+    final result = ProductionChatTurn.decode(
+      payload,
+      request,
+      supportsGrounding: true,
+    );
+    expect(result.groundingRef, reference);
+    expect(result.answer, isNull);
+    expect(
+      () => ProductionChatTurn.decode(payload, request),
+      throwsFormatException,
+    );
+    for (final change in <Map<String, Object?>>[
+      {'answer': '다른 응답'},
+      {'groundingRef': request},
+    ]) {
+      expect(
+        () => ProductionChatTurn.decode(
+          {...payload, ...change},
+          request,
+          supportsGrounding: true,
+        ),
+        throwsFormatException,
+      );
+    }
+  });
 }
