@@ -1,13 +1,25 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app/app.dart';
 import '../app/bootstrap.dart';
 import '../app/dev_chat_shell.dart';
+import '../features/chat/authenticated/authenticated_chat_app.dart';
 import 'app_environment.dart';
 
 void runTimeFitBootstrap(AppEnvironment environment) {
   if (!environment.isRunnable) {
     throw StateError('production_configuration_unavailable');
+  }
+
+  if (const bool.fromEnvironment('TIMEFIT_AX_AUTHENTICATED_CHAT')) {
+    if (!kDebugMode || environment != AppEnvironment.dev) {
+      throw StateError('authenticated_chat_debug_opt_in_required');
+    }
+    unawaited(runAuthenticatedChatApp());
+    return;
   }
 
   runTimeFitApp(environment);

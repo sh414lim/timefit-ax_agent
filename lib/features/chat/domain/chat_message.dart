@@ -1,5 +1,16 @@
 enum MessageDeliveryState { pending, uploading, sending, sent, failed }
 
+const groundedMessageIdPrefix = 'production-grounded:';
+typedef OpenGrounding =
+    Future<String?> Function(String requestId, String reference);
+
+enum ChatRequestStatus {
+  inputRejected,
+  responsePending,
+  providerRejected,
+  dispatchUnknown,
+}
+
 class ChatMessage {
   const ChatMessage({
     required this.clientMessageId,
@@ -8,6 +19,8 @@ class ChatMessage {
     required this.displayedAt,
     required this.isMine,
     required this.deliveryState,
+    this.requestStatus,
+    this.groundingRequestId,
   });
 
   final String clientMessageId;
@@ -16,4 +29,6 @@ class ChatMessage {
   final DateTime displayedAt;
   final bool isMine;
   final MessageDeliveryState deliveryState;
+  final ChatRequestStatus? requestStatus;
+  final String? groundingRequestId;
 }

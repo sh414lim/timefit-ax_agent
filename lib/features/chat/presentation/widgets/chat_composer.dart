@@ -123,6 +123,13 @@ class _ChatComposerState extends State<ChatComposer> {
   @override
   Widget build(BuildContext context) {
     final ComposerController controller = widget.controller;
+    final String? inputError = controller.isDraftOverByteLimit
+        ? '메시지는 최대 ${controller.draftByteLimit}바이트까지 보낼 수 있습니다.'
+        : controller.isDraftOverTransportLimit
+        ? '전송할 수 있는 크기를 넘었습니다. 메시지를 나눠 보내 주세요.'
+        : controller.lastError == null
+        ? null
+        : '메시지를 저장하지 못했습니다. 다시 시도해 주세요.';
     final MediaQueryData mediaQuery = MediaQuery.of(context);
     // A five-line field cannot fit between the app chrome and the landscape
     // software keyboard on compact phones. Keep the draft intact and let the
@@ -231,8 +238,8 @@ class _ChatComposerState extends State<ChatComposer> {
                 '${controller.characterCount}/${ComposerController.maximumLength}',
                 textAlign: TextAlign.end,
               ),
-            if (controller.lastError != null)
-              const Text('메시지를 저장하지 못했습니다. 다시 시도해 주세요.'),
+            if (inputError != null)
+              Semantics(liveRegion: true, child: Text(inputError)),
           ],
         ),
       );
@@ -337,9 +344,7 @@ class _ChatComposerState extends State<ChatComposer> {
                             counterText: controller.showCounter
                                 ? '${controller.characterCount}/${ComposerController.maximumLength}'
                                 : '',
-                            errorText: controller.lastError == null
-                                ? null
-                                : '메시지를 저장하지 못했습니다. 다시 시도해 주세요.',
+                            errorText: inputError,
                           ),
                         ),
                       ),

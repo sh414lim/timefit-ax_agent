@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/daos/message_dao.dart';
 import '../../../../core/database/local_repository_session.dart';
+import '../../domain/chat_message.dart';
 import '../../infrastructure/production_chat_transport.dart';
 import '../send_message.dart';
 import 'command_executor.dart';
@@ -49,9 +50,7 @@ final class ProductionChatExecutor implements CommandExecutor {
       requireChatUuid(command.id);
       final payload = LocalTextCommand.decode(command.payloadJson);
       if (payload.id != command.id ||
-          payload.conversationId != scope.conversationId ||
-          payload.bodyText.trim().isEmpty ||
-          payload.bodyText.trim().length > 4096) {
+          payload.conversationId != scope.conversationId) {
         return const CommandExecutionResult(
           ExecutionDisposition.permanent,
           errorCode: 'production_message_invalid',
@@ -61,6 +60,13 @@ final class ProductionChatExecutor implements CommandExecutor {
       if (stored == null) return _deferred(_unknown);
       attempted = _blockedMarkers.contains(stored.lastErrorCode);
       if (!isCurrentSession()) return _auth(attempted);
+      if (!attempted && !isValidProductionChatBody(payload.bodyText)) {
+        return const CommandExecutionResult(
+          ExecutionDisposition.permanent,
+          errorCode: 'production_message_invalid',
+          failUnsentMessage: true,
+        );
+      }
 
       // Every wake, including after process death, resolves the original ID
       // before considering a send. An absent row is never permission to resend
@@ -142,11 +148,16 @@ final class ProductionChatExecutor implements CommandExecutor {
               ..where((row) => row.localId.equals(command.id)))
             .write(const LocalMessagesCompanion(deliveryState: Value('sent')));
         if (receipt.state == 'complete') {
+          final grounded = receipt.groundingRef != null;
+          final storedBody = grounded ? command.id : receipt.answer;
+          final storedKind = grounded ? 'system' : 'text';
           final existing =
               await (_database.select(_database.localMessages)
                     ..where((row) => row.serverId.equals(receipt.assistantId)))
                   .getSingleOrNull();
-          if (existing != null && existing.bodyText != receipt.answer) {
+          if (existing != null &&
+              (existing.bodyText != storedBody ||
+                  existing.messageKind != storedKind)) {
             throw const CanonicalIdentityConflict('Assistant body changed');
           }
           await _database.messageDao.upsertCanonical(
@@ -158,11 +169,13 @@ final class ProductionChatExecutor implements CommandExecutor {
               // Local schema v1 calls every non-user bubble "system". This
               // rendering value grants no provider/system instruction authority.
               senderKind: 'system',
-              bodyText: receipt.answer,
-              messageKind: 'text',
+              bodyText: storedBody,
+              messageKind: storedKind,
               serverCreatedAt: clock(),
             ),
-            fallbackLocalId: 'production-assistant:${receipt.assistantId}',
+            fallbackLocalId: grounded
+                ? '$groundedMessageIdPrefix${receipt.assistantId}'
+                : 'production-assistant:${receipt.assistantId}',
             fallbackClientCreatedAt: clock(),
           );
         }
@@ -176,11 +189,19 @@ final class ProductionChatExecutor implements CommandExecutor {
           ? _deferred(_pending)
           : CommandExecutionResult(
               ExecutionDisposition.completed,
-              errorCode: turn.state == 'dispatch_unknown'
-                  ? 'production_dispatch_unknown'
-                  : null,
+              errorCode: switch (turn.state) {
+                'dispatch_unknown' => 'production_dispatch_unknown',
+                'provider_rejected' => 'production_provider_rejected',
+                _ => null,
+              },
             );
     } on ProductionChatFailure catch (failure) {
+      if (failure.code == 'production_authority_changed') {
+        return CommandExecutionResult(
+          ExecutionDisposition.authRequired,
+          errorCode: attempted ? _unknown : 'production_authority_changed',
+        );
+      }
       if (failure.code == 'production_auth_required') return _auth(attempted);
       return attempted
           ? _deferred(_unknown)

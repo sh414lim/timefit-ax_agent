@@ -4,6 +4,41 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:timefit_native/features/chat/infrastructure/production_chat_transport.dart';
 
 void main() {
+  test('body and escaped frame limits are enforced independently', () {
+    expect(isValidProductionChatBody('${'가' * 1364}\n나'), isTrue);
+    expect(isValidProductionChatBody('${'가' * 1364}\n나a'), isFalse);
+    expect(productionChatSendFitsFrame('"' * 4096), isFalse);
+    expect(isValidProductionChatBody('"' * 4096), isFalse);
+  });
+
+  test(
+    'a pinned authority rejects missing or rotated server grants before dispatch',
+    () {
+      final expected = 'v1.${'a' * 64}';
+      final scope = ProductionChatScope(
+        tenantId: '11111111-1111-4111-8111-111111111111',
+        conversationId: '22222222-2222-4222-8222-222222222222',
+        authorityRevision: expected,
+      );
+      requireProductionAuthorityRevision(scope, {
+        'authorityRevision': expected,
+      });
+      for (final value in [null, 'v1.${'b' * 64}', 1]) {
+        expect(
+          () => requireProductionAuthorityRevision(scope, {
+            'authorityRevision': value,
+          }),
+          throwsA(
+            isA<ProductionChatFailure>().having(
+              (failure) => failure.commandSent,
+              'sent',
+              false,
+            ),
+          ),
+        );
+      }
+    },
+  );
   test('origin must be HTTPS and match the explicitly approved authority', () {
     for (final uri in <String>[
       'http://chat.example.invalid',
@@ -70,4 +105,42 @@ void main() {
       }
     },
   );
+
+  test('grounded turns accept a reference only with the new contract', () {
+    const request = '11111111-1111-4111-8111-111111111111';
+    const reference = '22222222-2222-4222-8222-222222222222';
+    final payload = <String, dynamic>{
+      'sequence': 1,
+      'clientMessageId': request,
+      'clientRequestId': request,
+      'assistantMessageId': reference,
+      'bodySha256': productionBodyDigest('오늘 근무 일정'),
+      'state': 'complete',
+      'groundingRef': reference,
+    };
+    final result = ProductionChatTurn.decode(
+      payload,
+      request,
+      supportsGrounding: true,
+    );
+    expect(result.groundingRef, reference);
+    expect(result.answer, isNull);
+    expect(
+      () => ProductionChatTurn.decode(payload, request),
+      throwsFormatException,
+    );
+    for (final change in <Map<String, Object?>>[
+      {'answer': '다른 응답'},
+      {'groundingRef': request},
+    ]) {
+      expect(
+        () => ProductionChatTurn.decode(
+          {...payload, ...change},
+          request,
+          supportsGrounding: true,
+        ),
+        throwsFormatException,
+      );
+    }
+  });
 }

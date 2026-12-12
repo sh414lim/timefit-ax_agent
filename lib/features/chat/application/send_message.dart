@@ -323,7 +323,8 @@ final class SendMessage
     )..where((row) => row.id.equals(commandId))).getSingleOrNull();
     if (command == null ||
         command.commandType != 'local_send_text_v1' ||
-        command.lastErrorCode == 'payload_mismatch')
+        command.lastErrorCode == 'payload_mismatch' ||
+        command.lastErrorCode == 'production_message_invalid')
       return false;
     final changed = await _database.outboxDao.retryFailed(commandId, _clock());
     if (!changed) return false;

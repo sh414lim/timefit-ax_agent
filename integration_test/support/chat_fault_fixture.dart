@@ -49,6 +49,7 @@ void registerLocalChatFaultScenarios() {
           ),
         );
       });
+      _registerTestInput(tester);
       try {
         await _pumpChat(tester, repository, composer);
         for (var index = 0; index < ids.length; index += 1) {
@@ -57,6 +58,8 @@ void registerLocalChatFaultScenarios() {
             'offline message ${index + 1}',
           );
           await tester.pump();
+          expect(composer.draft, 'offline message ${index + 1}');
+          expect(composer.canSubmit, isTrue);
           await tester.tap(find.byTooltip('메시지 보내기'));
           await tester.pump();
           await tester.runAsync(() => _waitForComposer(composer));
@@ -79,6 +82,9 @@ void registerLocalChatFaultScenarios() {
           final persisted = await repository.readCachedMessages(
             _conversationId,
           );
+          final queued = await database.outboxDao.getAll();
+          expect(queued.map((row) => row.id), unorderedEquals(ids));
+          expect(queued.map((row) => row.state), everyElement('queued'));
           expect(
             persisted.map((message) => message.clientMessageId),
             orderedEquals(ids),
@@ -320,10 +326,12 @@ void registerLocalChatFaultScenarios() {
         clock: () => now,
       ),
     );
+    _registerTestInput(tester);
     try {
       await _pumpChat(tester, repository, composer);
       await tester.enterText(find.byType(TextField), 'message with two files');
       await _settleAsyncUi(tester);
+      expect(composer.draft, 'message with two files');
       expect(find.textContaining('업로드 실패'), findsOneWidget);
       final sendButton = tester.widget<IconButton>(
         find.widgetWithIcon(IconButton, Icons.send),
@@ -343,6 +351,14 @@ void registerLocalChatFaultScenarios() {
       });
     }
   });
+}
+
+void _registerTestInput(WidgetTester tester) {
+  // Integration tests normally keep the real platform IME. The synthetic
+  // input needs a registered client ID when profile builds omit assertions.
+  if (tester.testTextInput.isRegistered) return;
+  tester.testTextInput.register();
+  addTearDown(tester.testTextInput.unregister);
 }
 
 final class ScriptedRemoteLedger {

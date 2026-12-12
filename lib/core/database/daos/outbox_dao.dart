@@ -75,28 +75,43 @@ class OutboxDao extends DatabaseAccessor<AppDatabase> with _$OutboxDaoMixin {
     required int failures,
     DateTime? nextAttemptAt,
     String? errorCode,
-  }) => _withBusyRetry(() async {
-    final count =
-        await (update(outboxCommands)..where(
+    bool failUnsentMessage = false,
+  }) => _withBusyRetry(
+    () => transaction(() async {
+      final count =
+          await (update(outboxCommands)..where(
+                (row) =>
+                    row.id.equals(lease.id) &
+                    row.state.equals('running') &
+                    row.leaseOwner.equals(lease.leaseOwner!) &
+                    row.leaseUntil.isBiggerThanValue(now),
+              ))
+              .write(
+                OutboxCommandsCompanion(
+                  state: Value(state),
+                  attemptCount: Value(failures),
+                  nextAttemptAt: Value(outboxDeadline(nextAttemptAt ?? now)),
+                  leaseOwner: const Value(null),
+                  leaseUntil: const Value(null),
+                  lastErrorCode: Value(errorCode),
+                  updatedAt: Value(now),
+                ),
+              );
+      if (count == 1 && failUnsentMessage && state == 'failed_permanent') {
+        await (update(localMessages)..where(
               (row) =>
-                  row.id.equals(lease.id) &
-                  row.state.equals('running') &
-                  row.leaseOwner.equals(lease.leaseOwner!) &
-                  row.leaseUntil.isBiggerThanValue(now),
+                  row.localId.equals(lease.id) &
+                  row.conversationId.equals(lease.aggregateId) &
+                  row.clientMessageId.equals(lease.clientRequestId) &
+                  row.serverId.isNull(),
             ))
             .write(
-              OutboxCommandsCompanion(
-                state: Value(state),
-                attemptCount: Value(failures),
-                nextAttemptAt: Value(outboxDeadline(nextAttemptAt ?? now)),
-                leaseOwner: const Value(null),
-                leaseUntil: const Value(null),
-                lastErrorCode: Value(errorCode),
-                updatedAt: Value(now),
-              ),
+              const LocalMessagesCompanion(deliveryState: Value('failed')),
             );
-    return count == 1;
-  });
+      }
+      return count == 1;
+    }),
+  );
 
   Future<bool> cancel(String id, DateTime now) async =>
       await (update(outboxCommands)..where(

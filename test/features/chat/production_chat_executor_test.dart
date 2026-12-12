@@ -9,6 +9,8 @@ import 'package:timefit_native/features/chat/application/outbox/outbox_worker.da
 import 'package:timefit_native/features/chat/application/outbox/production_chat_executor.dart';
 import 'package:timefit_native/features/chat/application/outbox/retry_policy.dart';
 import 'package:timefit_native/features/chat/application/send_message.dart';
+import 'package:timefit_native/features/chat/data/message_repository_impl.dart';
+import 'package:timefit_native/features/chat/domain/chat_message.dart';
 import 'package:timefit_native/features/chat/infrastructure/production_chat_transport.dart';
 
 const requestId = '11111111-1111-4111-8111-111111111111';
@@ -108,6 +110,92 @@ void main() {
   );
 
   test(
+    'oversized queued message fails with its outbox before lookup',
+    () async {
+      final body = '"' * 4096;
+      final command = LocalTextCommand(
+        id: requestId,
+        conversationId: conversationId,
+        bodyText: body,
+      );
+      await (db.update(db.localMessages)
+            ..where((r) => r.localId.equals(requestId)))
+          .write(LocalMessagesCompanion(bodyText: Value(body)));
+      await (db.update(db.outboxCommands)..where((r) => r.id.equals(requestId)))
+          .write(OutboxCommandsCompanion(payloadJson: Value(command.encode())));
+      await worker().wake();
+      expect(api.lookups, 0);
+      expect(api.sends, 0);
+      final outbox = (await db.outboxDao.getAll()).single;
+      expect(outbox.state, 'failed_permanent');
+      final repository = MessageRepositoryImpl(
+        database: db,
+        showProductionOutcomes: true,
+      );
+      final message = (await repository.readCachedMessages(
+        conversationId,
+      )).single;
+      expect(message.body, body);
+      expect(message.deliveryState, MessageDeliveryState.failed);
+      expect(message.requestStatus, ChatRequestStatus.inputRejected);
+      expect(
+        await SendMessage(database: db, clock: () => now).retry(requestId),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'confirmed rejection recovered by ID retains a sent user row only',
+    () async {
+      api.result = turn('provider_rejected');
+      await worker().wake();
+      await worker().wake();
+      expect(api.lookups, 1);
+      expect(api.sends, 0);
+      final repository = MessageRepositoryImpl(
+        database: db,
+        showProductionOutcomes: true,
+      );
+      final message = (await repository.readCachedMessages(
+        conversationId,
+      )).single;
+      expect(message.clientMessageId, requestId);
+      expect(message.deliveryState, MessageDeliveryState.sent);
+      expect(message.requestStatus, ChatRequestStatus.providerRejected);
+      expect((await db.outboxDao.getAll()).single.state, 'completed');
+    },
+  );
+
+  test(
+    'authority rotation pauses before dispatch and preserves an old checkpoint',
+    () async {
+      api.lookupFailure = const ProductionChatFailure(
+        'production_authority_changed',
+      );
+      await worker().wake();
+      expect(api.sends, 0);
+      expect(
+        (await db.outboxDao.getAll()).single.lastErrorCode,
+        'production_authority_changed',
+      );
+      await (db.update(
+        db.outboxCommands,
+      )..where((row) => row.id.equals(requestId))).write(
+        OutboxCommandsCompanion(
+          lastErrorCode: const Value('production_dispatch_started'),
+          nextAttemptAt: Value(now),
+        ),
+      );
+      await worker().wake();
+      final row = (await db.outboxDao.getAll()).single;
+      expect(row.id, requestId);
+      expect(row.lastErrorCode, 'production_outcome_unknown');
+      expect(api.sends, 0);
+    },
+  );
+
+  test(
     'lookup then one send stores original user and stable assistant identity',
     () async {
       await worker().wake();
@@ -120,6 +208,32 @@ void main() {
       ]);
       expect(rows.every((r) => r.deliveryState == 'sent'), isTrue);
       expect((await db.outboxDao.getAll()).single.state, 'completed');
+    },
+  );
+
+  test(
+    'grounded completion caches only the reference and original request',
+    () async {
+      api.result = ProductionChatTurn(
+        sequence: 1,
+        requestId: requestId,
+        assistantId: assistantId,
+        bodySha256: productionBodyDigest('질문'),
+        state: 'complete',
+        answer: null,
+        groundingRef: assistantId,
+      );
+      await worker().wake();
+      await worker().wake();
+      expect(api.lookups, 1);
+      expect(api.sends, 0);
+      final rows = await db.messageDao.readTimeline(conversationId);
+      expect(rows.last.localId, 'production-grounded:$assistantId');
+      expect(rows.last.bodyText, requestId);
+      final repository = MessageRepositoryImpl(database: db);
+      final cached = await repository.readCachedMessages(conversationId);
+      expect(cached.last.groundingRequestId, requestId);
+      expect(cached.last.body, isEmpty);
     },
   );
 

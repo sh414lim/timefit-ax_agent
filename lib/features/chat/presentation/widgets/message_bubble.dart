@@ -29,10 +29,18 @@ class MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (hologram) return _buildHologram(context);
+    final String? requestLabel = switch (message.requestStatus) {
+      ChatRequestStatus.inputRejected => '메시지가 전송 가능한 크기를 넘었습니다.',
+      ChatRequestStatus.responsePending => '답변을 기다리고 있어요.',
+      ChatRequestStatus.providerRejected => '답변 요청이 거절됐어요.',
+      ChatRequestStatus.dispatchUnknown => '답변 결과를 확인할 수 없어요.',
+      null => null,
+    };
+    if (hologram) return _buildHologram(context, requestLabel);
     final bool canRetry =
         message.isMine &&
         message.deliveryState == MessageDeliveryState.failed &&
+        message.requestStatus == null &&
         onRetry != null;
     final ColorScheme colors = Theme.of(context).colorScheme;
     final visual = TimeFitConversationVisual.of(context);
@@ -75,7 +83,10 @@ class MessageBubble extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Text(message.body, style: axBranding ? visual.text(17) : null),
-            if (!axBranding) ...[
+            if (requestLabel != null) ...[
+              const SizedBox(height: 4),
+              Text(requestLabel, style: Theme.of(context).textTheme.bodySmall),
+            ] else if (!axBranding) ...[
               const SizedBox(height: 4),
               ExcludeSemantics(
                 child: DeliveryBadge(state: message.deliveryState),
@@ -95,7 +106,9 @@ class MessageBubble extends StatelessWidget {
       ),
     );
     final content =
-        axBranding && message.deliveryState != MessageDeliveryState.sent
+        axBranding &&
+            requestLabel == null &&
+            message.deliveryState != MessageDeliveryState.sent
         ? Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: message.isMine
@@ -117,12 +130,14 @@ class MessageBubble extends StatelessWidget {
         : bubble;
     return Semantics(
       container: true,
-      liveRegion: message.deliveryState != MessageDeliveryState.sent,
+      liveRegion:
+          requestLabel != null ||
+          message.deliveryState != MessageDeliveryState.sent,
       excludeSemantics: !canRetry,
       explicitChildNodes: canRetry,
       label:
           '${message.isMine ? '내 메시지' : '받은 메시지'}, '
-          '${message.body}, ${DeliveryBadge(state: message.deliveryState).label}',
+          '${message.body}, ${requestLabel ?? DeliveryBadge(state: message.deliveryState).label}',
       child: message.isMine || !axBranding
           ? Align(
               alignment: message.isMine
@@ -147,7 +162,7 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  Widget _buildHologram(BuildContext context) {
+  Widget _buildHologram(BuildContext context, String? requestLabel) {
     final style = AxHologramStyle.of(context);
     if (!message.isMine) {
       return AxReplyLayout(
@@ -171,7 +186,12 @@ class MessageBubble extends StatelessWidget {
         ),
       );
     }
-    final bool failure = requestStage == AxRequestStage.failed;
+    final bool failure = switch (message.requestStatus) {
+      ChatRequestStatus.inputRejected ||
+      ChatRequestStatus.providerRejected => true,
+      null => requestStage == AxRequestStage.failed,
+      _ => false,
+    };
     final bool received = switch (requestStage) {
       AxRequestStage.accepted ||
       AxRequestStage.providerStarted ||
@@ -184,20 +204,22 @@ class MessageBubble extends StatelessWidget {
         !failure &&
         (requestStage == AxRequestStage.deliveryUnknown ||
             message.deliveryState == MessageDeliveryState.failed);
-    final String label = received
-        ? '전송됨'
-        : failure
-        ? '전송 실패'
-        : unknown
-        ? '전송 확인 필요'
-        : DeliveryBadge(state: message.deliveryState).label;
+    final String label =
+        requestLabel ??
+        (received
+            ? '전송됨'
+            : failure
+            ? '전송 실패'
+            : unknown
+            ? '전송 확인 필요'
+            : DeliveryBadge(state: message.deliveryState).label);
     final Color labelColor = failure
         ? style.failureText
-        : unknown
+        : unknown || message.requestStatus == ChatRequestStatus.dispatchUnknown
         ? style.warningText
         : style.muted;
     return Semantics(
-      liveRegion: !received,
+      liveRegion: requestLabel != null || !received,
       label: '내 메시지, ${message.body}, $label',
       excludeSemantics: true,
       child: Align(

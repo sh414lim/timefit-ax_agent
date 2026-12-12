@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -16,6 +17,8 @@ final class ComposerController extends ChangeNotifier {
   ComposerController({
     required this.conversationId,
     required TextMessageSubmitter submitter,
+    this.draftByteLimit,
+    this.draftFitsTransport,
     this.attachmentClientMessageId,
     AttachmentComposerSource? attachmentSource,
     ComposerMutationAdmission? mutationAdmission,
@@ -61,6 +64,8 @@ final class ComposerController extends ChangeNotifier {
   static const int maximumLength = 12000;
 
   final String conversationId;
+  final int? draftByteLimit;
+  final bool Function(String)? draftFitsTransport;
   final TextMessageSubmitter _submitter;
   final ComposerMutationAdmission _mutationAdmission;
   final String? attachmentClientMessageId;
@@ -91,6 +96,15 @@ final class ComposerController extends ChangeNotifier {
       truncateLocalTextBody(value, maximumLength);
 
   int get characterCount => characterCountOf(_draft);
+  bool get isDraftOverByteLimit {
+    final limit = draftByteLimit;
+    return limit != null &&
+        utf8.encode(normalizeLocalTextBody(_draft).trim()).length > limit;
+  }
+
+  bool get isDraftOverTransportLimit =>
+      draftFitsTransport?.call(normalizeLocalTextBody(_draft).trim()) == false;
+
   bool get showCounter => characterCount >= counterThreshold;
   bool get isSubmitting => _activeSubmit != null;
   bool get isAttachmentDraftMutating =>
@@ -120,6 +134,8 @@ final class ComposerController extends ChangeNotifier {
     return conversationId.isNotEmpty &&
         _hasMutationAdmission() &&
         characterCount <= maximumLength &&
+        !isDraftOverByteLimit &&
+        !isDraftOverTransportLimit &&
         !_aggregateSubmitted &&
         !attachmentDraftMutating &&
         (attachmentClientMessageId == null || _attachmentsLoaded) &&
