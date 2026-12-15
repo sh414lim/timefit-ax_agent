@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' show BaseRequest;
+import 'package:http/io_client.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -14,14 +16,33 @@ import '../presentation/chat_session_gate.dart';
 import 'authenticated_chat_backend.dart';
 import 'authenticated_chat_controller.dart';
 import 'authenticated_chat_store.dart';
+import 'local_qa_trust.dart';
 
 Future<void> runAuthenticatedChatApp() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     final config = AuthenticatedChatConfiguration.fromEnvironment();
+    final qaContext = config.localQa
+        ? createLocalQaTrust(
+            const String.fromEnvironment('TIMEFIT_AX_LOCAL_QA_CA_DER'),
+          )
+        : null;
+    final qaNamespace = config.localQa
+        ? chatNamespaceDigest('${config.supabaseOrigin}|${config.chatOrigin}')
+        : null;
     final supabase = await Supabase.initialize(
       url: config.supabaseOrigin.toString(),
       publishableKey: config.publishableKey,
+      httpClient: qaContext == null
+          ? null
+          : _LocalQaAuthClient(config.supabaseOrigin.origin, qaContext),
+      authOptions: qaNamespace == null
+          ? const FlutterAuthClientOptions()
+          : FlutterAuthClientOptions(
+              localStorage: SharedPreferencesLocalStorage(
+                persistSessionKey: 'timefit-ax-local-qa-$qaNamespace',
+              ),
+            ),
       debug: false,
     );
     final backend = SupabaseAuthenticatedChatBackend(supabase.client);
@@ -29,7 +50,11 @@ Future<void> runAuthenticatedChatApp() async {
     final controller = AuthenticatedChatController(
       backend: backend,
       store: AuthenticatedChatStore(
-        Directory('${support.path}/authenticated-chat-v1'),
+        Directory(
+          qaNamespace == null
+              ? '${support.path}/authenticated-chat-v1'
+              : '${support.path}/authenticated-chat-qa-v1/$qaNamespace',
+        ),
       ),
       apiFactory: (identity) {
         Future<String?> token() => backend.accessToken(identity);
@@ -37,6 +62,10 @@ Future<void> runAuthenticatedChatApp() async {
           origin: origin,
           allowedHosts: {origin.authority},
           accessToken: token,
+          modelProvider: config.modelProvider,
+          clientFactory: qaContext == null
+              ? null
+              : () => HttpClient(context: qaContext),
         );
         if (!config.useDirectory) return transport(config.chatOrigin);
         final directory = ProductionChatDirectory(accessToken: token);
@@ -58,6 +87,22 @@ Future<void> runAuthenticatedChatApp() async {
         ),
       ),
     );
+  }
+}
+
+final class _LocalQaAuthClient extends IOClient {
+  _LocalQaAuthClient(this._origin, SecurityContext context)
+    : super(HttpClient(context: context)..findProxy = (_) => 'DIRECT');
+
+  final String _origin;
+
+  @override
+  Future<IOStreamedResponse> send(BaseRequest request) {
+    if (request.url.origin != _origin) {
+      throw const FormatException('authenticated_chat_local_qa_origin_invalid');
+    }
+    request.followRedirects = false;
+    return super.send(request);
   }
 }
 

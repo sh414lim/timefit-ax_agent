@@ -9,6 +9,7 @@ import 'package:timefit_native/features/chat/application/outbox/outbox_worker.da
 import 'package:timefit_native/features/chat/application/outbox/production_chat_executor.dart';
 import 'package:timefit_native/features/chat/application/outbox/retry_policy.dart';
 import 'package:timefit_native/features/chat/application/send_message.dart';
+import 'package:timefit_native/features/chat/authenticated/local_qa_trust.dart';
 import 'package:timefit_native/features/chat/infrastructure/production_chat_transport.dart';
 
 void main() {
@@ -19,8 +20,13 @@ void main() {
     () async {
       final origin = Uri.parse(env['TIMEFIT_AX_TLS_ORIGIN']!);
       final token = env['TIMEFIT_AX_TLS_TOKEN']!;
-      final context = SecurityContext(withTrustedRoots: true)
-        ..setTrustedCertificates(env['TIMEFIT_AX_TLS_CA']!);
+      final pem = File(env['TIMEFIT_AX_TLS_CA']!).readAsStringSync();
+      final certificate = pem
+          .split('\n')
+          .map((line) => line.trim())
+          .where((line) => !line.startsWith('-----'))
+          .join();
+      final context = createLocalQaTrust(certificate);
       final api = ProductionChatTransport(
         origin: origin,
         allowedHosts: {origin.authority},
@@ -53,6 +59,23 @@ void main() {
               .having((failure) => failure.commandSent, 'commandSent', false),
         ),
       );
+      final wrongProvider = ProductionChatTransport(
+        origin: origin,
+        allowedHosts: {origin.authority},
+        accessToken: () async => token,
+        clientFactory: () => HttpClient(context: context),
+        modelProvider: ProductionChatModelProvider.delegatedSdk,
+      );
+      const mismatchedId = '88888888-8888-4888-8888-888888888888';
+      await expectLater(
+        wrongProvider.send(scope, mismatchedId, 'must-not-dispatch'),
+        throwsA(
+          isA<ProductionChatFailure>()
+              .having((e) => e.code, 'code', productionModelProviderMismatch)
+              .having((e) => e.commandSent, 'commandSent', false),
+        ),
+      );
+      expect(await api.lookup(scope, mismatchedId), null);
       String id(int n) =>
           '00000000-0000-4000-8000-${n.toString().padLeft(12, '0')}';
       final dir = await Directory.systemTemp.createTemp('production-chat-app-');

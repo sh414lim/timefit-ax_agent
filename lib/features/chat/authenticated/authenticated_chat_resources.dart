@@ -148,6 +148,14 @@ final class AuthenticatedChatResources {
       (result) {
         if (!usable || !_foreground) return;
         if (result.errorCode == 'production_message_invalid') return;
+        if (result.errorCode == productionModelProviderMismatch ||
+            result.errorCode == productionModelProviderMismatchAfterDispatch) {
+          connection.update(
+            phase: ChatConnectionPhase.modelProviderMismatch,
+            rpcAvailable: false,
+          );
+          return;
+        }
         if (result.errorCode == 'production_authority_changed')
           _authorityChanged();
         final available =
@@ -169,6 +177,9 @@ final class AuthenticatedChatResources {
     // feed the worker's own writes back into another claim indefinitely.
     var ticks = 0;
     _timer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (connection.state.phase == ChatConnectionPhase.modelProviderMismatch) {
+        return;
+      }
       ticks++;
       if (ticks % 5 == 0 &&
           connection.state.phase == ChatConnectionPhase.disconnected) {
@@ -201,12 +212,14 @@ final class AuthenticatedChatResources {
       await wake();
     } on Object catch (error) {
       if (usable && _foreground) {
+        final code = error is ProductionChatFailure ? error.code : null;
         connection.update(
-          phase: ChatConnectionPhase.disconnected,
+          phase: code == productionModelProviderMismatch
+              ? ChatConnectionPhase.modelProviderMismatch
+              : ChatConnectionPhase.disconnected,
           rpcAvailable: false,
         );
-        if (error is ProductionChatFailure &&
-            error.code == 'production_authority_changed') {
+        if (code == 'production_authority_changed') {
           _authorityChanged();
         }
       }
@@ -214,7 +227,11 @@ final class AuthenticatedChatResources {
   }
 
   Future<void> wake() {
-    if (!usable || !_foreground) return Future<void>.value();
+    if (!usable ||
+        !_foreground ||
+        connection.state.phase == ChatConnectionPhase.modelProviderMismatch) {
+      return Future<void>.value();
+    }
     return _activeWake ??= _worker.wake().whenComplete(
       () => _activeWake = null,
     );

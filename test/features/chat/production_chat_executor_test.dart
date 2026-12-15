@@ -196,6 +196,47 @@ void main() {
   );
 
   test(
+    'provider mismatch pauses the outbox without sending or losing checkpoint',
+    () async {
+      api.lookupFailure = const ProductionChatFailure(
+        productionModelProviderMismatch,
+      );
+      final current = worker();
+      await current.wake();
+      await current.wake();
+      expect(api.lookups, 1);
+      expect(api.sends, 0);
+      final blocked = (await db.outboxDao.getAll()).single;
+      expect(blocked.state, 'retry_wait');
+      expect(blocked.attemptCount, 0);
+      expect(blocked.lastErrorCode, productionModelProviderMismatch);
+
+      await (db.update(
+        db.outboxCommands,
+      )..where((row) => row.id.equals(requestId))).write(
+        const OutboxCommandsCompanion(
+          lastErrorCode: Value('production_dispatch_started'),
+        ),
+      );
+      current.resumeAfterAuthentication();
+      await current.wake();
+      expect(
+        (await db.outboxDao.getAll()).single.lastErrorCode,
+        productionModelProviderMismatchAfterDispatch,
+      );
+
+      api.lookupFailure = null;
+      current.resumeAfterAuthentication();
+      await current.wake();
+      expect(api.sends, 0);
+      expect(
+        (await db.outboxDao.getAll()).single.lastErrorCode,
+        'production_outcome_unknown',
+      );
+    },
+  );
+
+  test(
     'lookup then one send stores original user and stable assistant identity',
     () async {
       await worker().wake();

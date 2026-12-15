@@ -59,6 +59,59 @@ void main() {
     }
   });
 
+  test('delegated SDK transport only accepts explicit HTTPS loopback', () {
+    ProductionChatTransport transport(String address) {
+      final origin = Uri.parse(address);
+      return ProductionChatTransport(
+        origin: origin,
+        allowedHosts: {origin.authority},
+        accessToken: () async => null,
+        modelProvider: ProductionChatModelProvider.delegatedSdk,
+      );
+    }
+
+    expect(
+      transport('https://127.0.0.1:12345').modelProvider,
+      ProductionChatModelProvider.delegatedSdk,
+    );
+    expect(transport('https://[::1]:12345').origin.host, '::1');
+    for (final address in [
+      'http://127.0.0.1:12345',
+      'https://localhost:12345',
+      'https://127.0.0.1.example.test',
+      'https://chat.example.test',
+    ]) {
+      expect(() => transport(address), throwsArgumentError);
+    }
+  });
+
+  test('readiness requires the exact configured provider before dispatch', () {
+    for (final expected in ProductionChatModelProvider.values) {
+      requireProductionModelProvider(expected, {
+        'modelProvider': expected.wireName,
+      });
+      for (final advertised in [
+        ...ProductionChatModelProvider.values
+            .where((other) => other != expected)
+            .map((other) => other.wireName),
+        'unsupported-sdk',
+        null,
+        1,
+      ]) {
+        expect(
+          () => requireProductionModelProvider(expected, {
+            'modelProvider': advertised,
+          }),
+          throwsA(
+            isA<ProductionChatFailure>()
+                .having((e) => e.code, 'code', productionModelProviderMismatch)
+                .having((e) => e.commandSent, 'commandSent', false),
+          ),
+        );
+      }
+    }
+  });
+
   test(
     'production JSON rejects duplicate keys, excessive depth and nonfinite numbers',
     () {

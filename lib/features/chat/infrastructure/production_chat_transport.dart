@@ -3,8 +3,31 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 
 import '../domain/schedule_preview.dart';
+
+enum ProductionChatModelProvider {
+  openAiApi('openai-api'),
+  delegatedSdk('delegated-sdk');
+
+  const ProductionChatModelProvider(this.wireName);
+  final String wireName;
+}
+
+const productionModelProviderMismatch = 'production_model_provider_mismatch';
+
+bool isLocalChatOrigin(Uri origin) =>
+    _isHttpsChatOrigin(origin) &&
+    (origin.host == '127.0.0.1' || origin.host == '::1');
+
+bool _isHttpsChatOrigin(Uri origin) =>
+    origin.scheme == 'https' &&
+    origin.host.isNotEmpty &&
+    origin.userInfo.isEmpty &&
+    origin.path.isEmpty &&
+    !origin.hasQuery &&
+    !origin.hasFragment;
 
 final class ProductionChatFailure implements Exception {
   const ProductionChatFailure(this.code, {this.commandSent = false});
@@ -190,7 +213,6 @@ abstract interface class GroundedChatApi {
   );
 }
 
-/// Explicit HTTPS/WSS adapter. Nothing imports or enables this from app startup.
 /// The composition owns login, endpoint discovery and authenticated DB isolation.
 final class ProductionChatTransport
     implements ProductionChatApi, GroundedChatApi {
@@ -198,21 +220,20 @@ final class ProductionChatTransport
     required this.origin,
     required Set<String> allowedHosts,
     required this.accessToken,
+    this.modelProvider = ProductionChatModelProvider.openAiApi,
     HttpClient Function()? clientFactory,
   }) : _clientFactory = clientFactory ?? HttpClient.new {
-    if (origin.scheme != 'https' ||
-        origin.host.isEmpty ||
-        origin.userInfo.isNotEmpty ||
-        origin.path.isNotEmpty ||
-        origin.hasQuery ||
-        origin.hasFragment ||
-        !allowedHosts.contains(origin.authority)) {
+    if (!_isHttpsChatOrigin(origin) ||
+        !allowedHosts.contains(origin.authority) ||
+        (modelProvider == ProductionChatModelProvider.delegatedSdk &&
+            (!kDebugMode || !isLocalChatOrigin(origin)))) {
       throw ArgumentError('Approved HTTPS chat origin required');
     }
   }
 
   final Uri origin;
   final Future<String?> Function() accessToken;
+  final ProductionChatModelProvider modelProvider;
   final HttpClient Function() _clientFactory;
 
   @override
@@ -353,11 +374,11 @@ final class ProductionChatTransport
       final readyPayload = ready['payload']! as Map<String, dynamic>;
       if (ready['type'] != 'connection.ready' ||
           readyPayload['authentication'] != 'single-use-ticket' ||
-          readyPayload['modelProvider'] != 'openai-api' ||
           readyPayload['persistence'] != 'private-sqlite') {
         throw const FormatException('Invalid production ready');
       }
       requireProductionAuthorityRevision(scope, readyPayload);
+      requireProductionModelProvider(modelProvider, readyPayload);
       final advertised = readyPayload['resultContractVersion'];
       final version = advertised is int && (advertised == 2 || advertised == 3)
           ? advertised
@@ -477,6 +498,15 @@ final class ProductionChatTransport
         // Cleanup cannot change the durable result.
       }
     }
+  }
+}
+
+void requireProductionModelProvider(
+  ProductionChatModelProvider expected,
+  Map<String, dynamic> readyPayload,
+) {
+  if (readyPayload['modelProvider'] != expected.wireName) {
+    throw const ProductionChatFailure(productionModelProviderMismatch);
   }
 }
 
