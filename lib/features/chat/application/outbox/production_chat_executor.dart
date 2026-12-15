@@ -8,6 +8,9 @@ import '../../infrastructure/production_chat_transport.dart';
 import '../send_message.dart';
 import 'command_executor.dart';
 
+const productionModelProviderMismatchAfterDispatch =
+    'production_model_provider_mismatch_after_dispatch';
+
 /// Explicit composition only. UI startup never constructs this executor.
 /// The composition must provide an authenticated, grant-scoped database/session
 /// and dispose that session before changing the authenticated user or grant.
@@ -32,7 +35,12 @@ final class ProductionChatExecutor implements CommandExecutor {
   static const _dispatchMarker = 'production_dispatch_started';
   static const _unknown = 'production_outcome_unknown';
   static const _pending = 'production_response_pending';
-  static const _blockedMarkers = <String>{_dispatchMarker, _unknown, _pending};
+  static const _blockedMarkers = <String>{
+    _dispatchMarker,
+    _unknown,
+    _pending,
+    productionModelProviderMismatchAfterDispatch,
+  };
 
   @override
   Future<CommandExecutionResult> execute(OutboxExecutionCommand command) async {
@@ -203,6 +211,14 @@ final class ProductionChatExecutor implements CommandExecutor {
         );
       }
       if (failure.code == 'production_auth_required') return _auth(attempted);
+      if (failure.code == productionModelProviderMismatch) {
+        return CommandExecutionResult(
+          ExecutionDisposition.authRequired,
+          errorCode: attempted
+              ? productionModelProviderMismatchAfterDispatch
+              : productionModelProviderMismatch,
+        );
+      }
       return attempted
           ? _deferred(_unknown)
           : const CommandExecutionResult(

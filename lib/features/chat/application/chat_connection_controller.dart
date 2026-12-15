@@ -4,6 +4,7 @@ enum ChatConnectionPhase {
   connected,
   joining,
   disconnected,
+  modelProviderMismatch,
   polling,
   background,
 }
@@ -170,6 +171,7 @@ final class ChatConnectionController {
 
   static bool _showsImmediately(ChatConnectionPhase phase) =>
       phase == ChatConnectionPhase.disconnected ||
+      phase == ChatConnectionPhase.modelProviderMismatch ||
       phase == ChatConnectionPhase.polling;
 }
 

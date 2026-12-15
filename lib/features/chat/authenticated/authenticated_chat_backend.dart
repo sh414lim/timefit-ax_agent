@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../infrastructure/production_chat_transport.dart';
@@ -11,13 +12,25 @@ final class AuthenticatedChatConfiguration {
     required this.publishableKey,
     required this.chatOrigin,
     this.useDirectory = false,
+    this.localQa = false,
+    this.modelProvider = ProductionChatModelProvider.openAiApi,
   }) {
-    if (supabaseOrigin.toString() !=
-            'https://xzcvgxnhospcedeebnsf.supabase.co' ||
-        !publishableKey.startsWith('sb_publishable_') ||
+    if (!publishableKey.startsWith('sb_publishable_') ||
         publishableKey.length < 30 ||
         publishableKey.length > 512 ||
-        publishableKey.contains(RegExp(r'\s')) ||
+        publishableKey.contains(RegExp(r'\s'))) {
+      throw const FormatException('authenticated_chat_configuration_invalid');
+    }
+    if (localQa) {
+      if (!kDebugMode ||
+          useDirectory ||
+          !isLocalChatOrigin(supabaseOrigin) ||
+          !isLocalChatOrigin(chatOrigin)) {
+        throw const FormatException('authenticated_chat_local_qa_invalid');
+      }
+    } else if (modelProvider != ProductionChatModelProvider.openAiApi ||
+        supabaseOrigin.toString() !=
+            'https://xzcvgxnhospcedeebnsf.supabase.co' ||
         chatOrigin.scheme != 'https' ||
         chatOrigin.host.isEmpty ||
         chatOrigin.userInfo.isNotEmpty ||
@@ -41,12 +54,25 @@ final class AuthenticatedChatConfiguration {
           const String.fromEnvironment('TIMEFIT_AX_CHAT_ORIGIN'),
         ),
         useDirectory: const bool.fromEnvironment('TIMEFIT_AX_USE_DIRECTORY'),
+        localQa: const bool.fromEnvironment('TIMEFIT_AX_LOCAL_QA'),
+        modelProvider: switch (const String.fromEnvironment(
+          'TIMEFIT_AX_MODEL_PROVIDER',
+          defaultValue: 'openai-api',
+        )) {
+          'openai-api' => ProductionChatModelProvider.openAiApi,
+          'delegated-sdk' => ProductionChatModelProvider.delegatedSdk,
+          _ => throw const FormatException(
+            'authenticated_chat_provider_invalid',
+          ),
+        },
       );
 
   final Uri supabaseOrigin;
   final String publishableKey;
   final Uri chatOrigin;
   final bool useDirectory;
+  final bool localQa;
+  final ProductionChatModelProvider modelProvider;
 }
 
 final class AuthenticatedChatFailure implements Exception {
