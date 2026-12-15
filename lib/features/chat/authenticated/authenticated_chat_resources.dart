@@ -15,6 +15,7 @@ import '../application/outbox/production_chat_executor.dart';
 import '../application/outbox/retry_policy.dart';
 import '../application/send_message.dart';
 import '../data/message_repository_impl.dart';
+import '../domain/schedule_preview.dart';
 import '../infrastructure/production_chat_transport.dart';
 import 'authenticated_chat_backend.dart';
 
@@ -116,7 +117,10 @@ final class AuthenticatedChatResources {
   bool get usable => _valid && isCurrentSession();
   DateTime _clock() => DateTime.now().toUtc();
 
-  Future<String?> openGrounding(String requestId, String reference) async {
+  Future<GroundedChatResult?> openGrounding(
+    String requestId,
+    String reference,
+  ) async {
     final transport = api;
     if (!usable || !_foreground || transport is! GroundedChatApi) return null;
     final answer = await (transport as GroundedChatApi).openGrounding(

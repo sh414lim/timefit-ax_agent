@@ -76,12 +76,18 @@ val approvedDevProfileTargets = setOf(
     "integration_test/chat_e2e_test.dart",
 )
 
-if (actualTarget in approvedDevProfileTargets) {
-    val isExactDevProfileRequest = requestedTasks.isNotEmpty() &&
-        requestedTasks.all { it.equals("assembleDevProfile", ignoreCase = true) }
-    if (!isExactDevProfileRequest) {
+val approvedDevDebugTarget = "integration_test/production_schedule_preview_test.dart"
+val integrationBuildTask = when (actualTarget) {
+    in approvedDevProfileTargets -> "assembleDevProfile"
+    approvedDevDebugTarget -> "assembleDevDebug"
+    else -> null
+}
+if (integrationBuildTask != null) {
+    val isExactIntegrationRequest = requestedTasks.isNotEmpty() &&
+        requestedTasks.all { it.equals(integrationBuildTask, ignoreCase = true) }
+    if (!isExactIntegrationRequest) {
         throw org.gradle.api.GradleException(
-            "The approved integration target requires only assembleDevProfile.",
+            "The approved integration target requires only ${integrationBuildTask}.",
         )
     }
 } else {

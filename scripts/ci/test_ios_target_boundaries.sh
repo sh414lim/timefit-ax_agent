@@ -20,6 +20,7 @@ touch "$project/lib/dev/main_personal_ax.dart"
 touch "$project/lib/dev/main_personal_chat.dart"
 touch "$project/integration_test/chat_e2e_test.dart"
 touch "$project/integration_test/production_chat_restart_test.dart"
+touch "$project/integration_test/production_schedule_preview_test.dart"
 project="$(cd "$project" && pwd -P)"
 ios_project="$project/ios"
 
@@ -190,6 +191,15 @@ run_case reject 'local restart fixture wrong expected target rejected' \
 run_case reject 'local restart fixture outside repository rejected' \
   dev lib/main.dart "$sandbox/outside/$restart_target" Debug-dev \
   iphonesimulator iphonesimulator18.1
+schedule_preview_target='integration_test/production_schedule_preview_test.dart'
+run_case pass 'schedule preview fixture dev debug simulator' \
+  dev lib/main.dart "$project/$schedule_preview_target" Debug-dev iphonesimulator iphonesimulator18.1
+run_case reject 'schedule preview fixture staging rejected' \
+  staging lib/main_staging.dart "$schedule_preview_target" Debug-staging iphonesimulator iphonesimulator18.1
+run_case reject 'schedule preview fixture physical device rejected' \
+  dev lib/main.dart "$schedule_preview_target" Debug-dev iphoneos iphoneos18.1
+run_case reject 'schedule preview fixture release rejected' \
+  dev lib/main.dart "$schedule_preview_target" Release-dev iphonesimulator iphonesimulator18.1
 run_case reject 'CHAT-074 staging target' \
   staging lib/main_staging.dart CHAT_E2E_LISTENER \
   Debug-staging iphonesimulator iphonesimulator18.1

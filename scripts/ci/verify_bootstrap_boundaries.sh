@@ -68,8 +68,24 @@ require_literal \
   'The exact CHAT-074 dev profile harness target is missing.'
 require_literal \
   android/app/build.gradle.kts \
-  'requestedTasks.all { it.equals("assembleDevProfile", ignoreCase = true) }' \
-  'The CHAT-073 harness must reject mixed and aggregate Gradle tasks.'
+  'in approvedDevProfileTargets -> "assembleDevProfile"' \
+  'The CHAT-073 and CHAT-074 harnesses must require assembleDevProfile.'
+require_literal \
+  android/app/build.gradle.kts \
+  'val approvedDevDebugTarget = "integration_test/production_schedule_preview_test.dart"' \
+  'The exact schedule preview dev debug harness target is missing.'
+require_literal \
+  android/app/build.gradle.kts \
+  'approvedDevDebugTarget -> "assembleDevDebug"' \
+  'The schedule preview harness must require assembleDevDebug.'
+require_literal \
+  android/app/build.gradle.kts \
+  'val isExactIntegrationRequest = requestedTasks.isNotEmpty() &&' \
+  'Integration harnesses must require a Gradle task.'
+require_literal \
+  android/app/build.gradle.kts \
+  'requestedTasks.all { it.equals(integrationBuildTask, ignoreCase = true) }' \
+  'Integration harnesses must reject mixed and aggregate Gradle tasks.'
 require_literal \
   ios/Runner.xcodeproj/project.pbxproj \
   'scripts/ci/validate_ios_environment.sh' \
