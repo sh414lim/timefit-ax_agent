@@ -91,6 +91,9 @@ For a QA certificate available as PEM, encode the public certificate with
 Use the isolated Auth publishable key in the client config. Enter the QA
 account credentials in the app. The app keeps local QA auth and chat files
 under separate namespaces and requires the certificate for QA connections.
+Pass the same Base64 DER value on all runtimes. The app registers DER with
+the native iOS trust backend and uses the equivalent single PEM certificate
+when the runtime requires PEM. Only the supplied certificate is trusted.
 
 The local QA profile is debug-only and disallows directory discovery. The
 default profile and directory still expect `openai-api`. Use an approved

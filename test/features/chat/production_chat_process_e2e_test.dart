@@ -9,6 +9,7 @@ import 'package:timefit_native/features/chat/application/outbox/outbox_worker.da
 import 'package:timefit_native/features/chat/application/outbox/production_chat_executor.dart';
 import 'package:timefit_native/features/chat/application/outbox/retry_policy.dart';
 import 'package:timefit_native/features/chat/application/send_message.dart';
+import 'package:timefit_native/features/chat/authenticated/local_qa_trust.dart';
 import 'package:timefit_native/features/chat/infrastructure/production_chat_transport.dart';
 
 void main() {
@@ -19,8 +20,13 @@ void main() {
     () async {
       final origin = Uri.parse(env['TIMEFIT_AX_TLS_ORIGIN']!);
       final token = env['TIMEFIT_AX_TLS_TOKEN']!;
-      final context = SecurityContext(withTrustedRoots: true)
-        ..setTrustedCertificates(env['TIMEFIT_AX_TLS_CA']!);
+      final pem = File(env['TIMEFIT_AX_TLS_CA']!).readAsStringSync();
+      final certificate = pem
+          .split('\n')
+          .map((line) => line.trim())
+          .where((line) => !line.startsWith('-----'))
+          .join();
+      final context = createLocalQaTrust(certificate);
       final api = ProductionChatTransport(
         origin: origin,
         allowedHosts: {origin.authority},

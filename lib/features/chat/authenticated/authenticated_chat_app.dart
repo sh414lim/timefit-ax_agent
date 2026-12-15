@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -17,12 +16,17 @@ import '../presentation/chat_session_gate.dart';
 import 'authenticated_chat_backend.dart';
 import 'authenticated_chat_controller.dart';
 import 'authenticated_chat_store.dart';
+import 'local_qa_trust.dart';
 
 Future<void> runAuthenticatedChatApp() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     final config = AuthenticatedChatConfiguration.fromEnvironment();
-    final qaContext = config.localQa ? _localQaTrust() : null;
+    final qaContext = config.localQa
+        ? createLocalQaTrust(
+            const String.fromEnvironment('TIMEFIT_AX_LOCAL_QA_CA_DER'),
+          )
+        : null;
     final qaNamespace = config.localQa
         ? chatNamespaceDigest('${config.supabaseOrigin}|${config.chatOrigin}')
         : null;
@@ -84,15 +88,6 @@ Future<void> runAuthenticatedChatApp() async {
       ),
     );
   }
-}
-
-SecurityContext _localQaTrust() {
-  const certificate = String.fromEnvironment('TIMEFIT_AX_LOCAL_QA_CA_DER');
-  if (certificate.isEmpty || certificate.length > 16384) {
-    throw const FormatException('authenticated_chat_local_qa_ca_invalid');
-  }
-  return SecurityContext()
-    ..setTrustedCertificatesBytes(base64Decode(certificate));
 }
 
 final class _LocalQaAuthClient extends IOClient {
