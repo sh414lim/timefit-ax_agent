@@ -69,3 +69,31 @@ exchange. Unavailable/expired/malformed records or auth failures have no static
 fallback. The server authority pin and original request IDs remain unchanged
 across a URL rotation. The current pre-registration acceptance build keeps
 directory mode disabled; this does not activate a production mobile release.
+
+## Isolated local SDK acceptance
+
+Use the normal authenticated entrypoint and a signed QA account in an isolated
+Auth project. Use loopback HTTPS for both Auth and AX on the iOS simulator.
+Add these values to the untracked client config above.
+
+| Key | Value |
+| --- | --- |
+| `TIMEFIT_AX_LOCAL_QA` | `true` |
+| `TIMEFIT_AX_MODEL_PROVIDER` | `delegated-sdk` for the local Codex SDK server |
+| `TIMEFIT_SUPABASE_URL` | Isolated Auth/API HTTPS origin on `127.0.0.1` or `[::1]` |
+| `TIMEFIT_AX_CHAT_ORIGIN` | Approved AX HTTPS origin on `127.0.0.1` or `[::1]` |
+| `TIMEFIT_AX_LOCAL_QA_CA_DER` | Base64 of the public QA trust certificate in DER format |
+
+Use HTTPS certificates with a matching loopback subject alternative name. If
+the two endpoints use distinct leaf certificates, use one QA CA to issue them.
+For a QA certificate available as PEM, encode the public certificate with
+`openssl x509 -in <qa-public-ca.pem> -outform DER | openssl base64 -A`.
+Use the isolated Auth publishable key in the client config. Enter the QA
+account credentials in the app. The app keeps local QA auth and chat files
+under separate namespaces and requires the certificate for QA connections.
+
+The local QA profile is debug-only and disallows directory discovery. The
+default profile and directory still expect `openai-api`. Use an approved
+project-key QA connection with `openai-api` if one is provisioned. The app
+checks the advertised provider before sending any chat frame. A mismatch
+pauses automatic retries and preserves any existing dispatch checkpoint.

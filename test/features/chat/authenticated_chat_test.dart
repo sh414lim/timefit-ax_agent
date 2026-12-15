@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timefit_native/features/chat/application/chat_connection_controller.dart';
 import 'package:timefit_native/features/chat/application/chat_session_coordinator.dart';
 import 'package:timefit_native/features/chat/authenticated/authenticated_chat_backend.dart';
 import 'package:timefit_native/features/chat/authenticated/authenticated_chat_controller.dart';
@@ -86,12 +87,14 @@ class Api implements ProductionChatApi {
   int sends = 0;
   int lookups = 0;
   bool loseReceipt = false;
+  ProductionChatFailure? lookupFailure;
   @override
   Future<ProductionChatTurn?> lookup(
     ProductionChatScope scope,
     String requestId,
   ) async {
     lookups++;
+    if (lookupFailure case final failure?) throw failure;
     return turns[requestId];
   }
 
@@ -145,6 +148,51 @@ void main() {
       expect(() => config(key, url), throwsFormatException);
     }
     expect(config(key, 'https://example.test').chatOrigin.host, 'example.test');
+    expect(
+      config(key, 'https://example.test').modelProvider,
+      ProductionChatModelProvider.openAiApi,
+    );
+  });
+
+  test('QA provider requires isolated auth and a direct loopback endpoint', () {
+    AuthenticatedChatConfiguration config({
+      String auth = 'https://127.0.0.1:12345',
+      String chat = 'https://127.0.0.1:23456',
+      bool local = true,
+      bool directory = false,
+      ProductionChatModelProvider provider =
+          ProductionChatModelProvider.delegatedSdk,
+    }) => AuthenticatedChatConfiguration(
+      supabaseOrigin: Uri.parse(auth),
+      publishableKey: 'sb_publishable_synthetic_public_fixture',
+      chatOrigin: Uri.parse(chat),
+      useDirectory: directory,
+      localQa: local,
+      modelProvider: provider,
+    );
+
+    expect(config().modelProvider, ProductionChatModelProvider.delegatedSdk);
+    expect(
+      config(provider: ProductionChatModelProvider.openAiApi).modelProvider,
+      ProductionChatModelProvider.openAiApi,
+    );
+    expect(() => config(directory: true), throwsFormatException);
+    expect(
+      () => config(chat: 'https://qa.example.test'),
+      throwsFormatException,
+    );
+    expect(
+      () => config(auth: 'https://xzcvgxnhospcedeebnsf.supabase.co'),
+      throwsFormatException,
+    );
+    expect(
+      () => config(
+        local: false,
+        auth: 'https://xzcvgxnhospcedeebnsf.supabase.co',
+        chat: 'https://qa.example.test',
+      ),
+      throwsFormatException,
+    );
   });
 
   test(
@@ -222,6 +270,35 @@ void main() {
       expect(controller.state, LocalChatSessionState.active);
       expect(api.sends, 0);
     });
+
+    test(
+      'provider mismatch pauses until a manual retry restores chat',
+      () async {
+        api.lookupFailure = const ProductionChatFailure(
+          productionModelProviderMismatch,
+        );
+        final controller = create();
+        await controller.refresh();
+        final runtime = controller.resources!;
+        await runtime.reconnect();
+        expect(
+          runtime.connection.state.phase,
+          ChatConnectionPhase.modelProviderMismatch,
+        );
+        expect(runtime.connection.state.rpcAvailable, isFalse);
+        runtime.composer.updateDraft('합성 질문');
+        await runtime.composer.submit();
+        final probes = api.lookups;
+        await runtime.wake();
+        expect(api.lookups, probes);
+        expect(api.sends, 0);
+
+        api.lookupFailure = null;
+        await runtime.connection.retry();
+        expect(runtime.connection.state.phase, ChatConnectionPhase.connected);
+        expect(api.sends, 1);
+      },
+    );
 
     test(
       'authenticated composer rejects oversized text before creating a request',

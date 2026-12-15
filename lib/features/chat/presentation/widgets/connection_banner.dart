@@ -76,6 +76,8 @@ String _message(ChatConnectionState state) {
   return switch (state.phase) {
     ChatConnectionPhase.joining => '실시간 연결이 지연되고 있습니다.$suffix',
     ChatConnectionPhase.disconnected => '실시간 연결이 끊겼습니다.$suffix',
+    ChatConnectionPhase.modelProviderMismatch =>
+      '앱과 서버의 답변 연결 설정이 다릅니다. 설정을 확인한 뒤 다시 시도해 주세요.',
     ChatConnectionPhase.polling => '실시간 연결 대신 새 메시지를 확인 중입니다.$suffix',
     ChatConnectionPhase.connected || ChatConnectionPhase.background => '',
   };
@@ -84,7 +86,8 @@ String _message(ChatConnectionState state) {
 IconData _icon(ChatConnectionPhase phase) => switch (phase) {
   ChatConnectionPhase.polling => Icons.sync,
   ChatConnectionPhase.joining => Icons.cloud_sync_outlined,
-  ChatConnectionPhase.disconnected => Icons.cloud_off_outlined,
+  ChatConnectionPhase.disconnected ||
+  ChatConnectionPhase.modelProviderMismatch => Icons.cloud_off_outlined,
   ChatConnectionPhase.connected ||
   ChatConnectionPhase.background => Icons.cloud_done_outlined,
 };
