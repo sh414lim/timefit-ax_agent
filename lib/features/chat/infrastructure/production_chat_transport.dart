@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import '../domain/schedule_preview.dart';
+
 final class ProductionChatFailure implements Exception {
   const ProductionChatFailure(this.code, {this.commandSent = false});
   final String code;
@@ -49,6 +51,7 @@ String _encodeChatCommand(
   String conversationId, {
   String? body,
   String? groundingRef,
+  bool includeSchedulePreview = false,
   required int resultVersion,
 }) => jsonEncode(<String, Object>{
   'protocolVersion': 1,
@@ -61,6 +64,7 @@ String _encodeChatCommand(
   'sessionId': conversationId,
   if (body != null) 'message': body,
   if (groundingRef != null) 'groundingRef': groundingRef,
+  if (includeSchedulePreview) 'includeSchedulePreview': true,
   if (resultVersion > 1) 'resultContractVersion': resultVersion,
 });
 
@@ -179,7 +183,7 @@ abstract interface class ProductionChatApi {
 }
 
 abstract interface class GroundedChatApi {
-  Future<String?> openGrounding(
+  Future<GroundedChatResult?> openGrounding(
     ProductionChatScope scope,
     String requestId,
     String reference,
@@ -218,14 +222,14 @@ final class ProductionChatTransport
   ) async => await _exchange(scope, requestId) as ProductionChatTurn?;
 
   @override
-  Future<String?> openGrounding(
+  Future<GroundedChatResult?> openGrounding(
     ProductionChatScope scope,
     String requestId,
     String reference,
   ) async {
     requireChatUuid(reference);
     return await _exchange(scope, requestId, groundingRef: reference)
-        as String?;
+        as GroundedChatResult?;
   }
 
   @override
@@ -361,12 +365,15 @@ final class ProductionChatTransport
       if (groundingRef != null && version != 3) {
         throw const ProductionChatFailure('production_grounding_unavailable');
       }
+      final includePreview =
+          groundingRef != null && readyPayload['schedulePreviewVersion'] == 1;
       remaining();
       final command = _encodeChatCommand(
         requestId,
         scope.conversationId,
         body: body,
         groundingRef: groundingRef,
+        includeSchedulePreview: includePreview,
         resultVersion: version,
       );
       if (utf8.encode(command).length > _productionFrameByteLimit) {
@@ -386,16 +393,25 @@ final class ProductionChatTransport
         if (groundingRef != null) {
           final answer = payload['answer'];
           if (event['type'] != 'chat.grounding_status' ||
-              payload.length != 2 ||
+              payload.length != (includePreview ? 3 : 2) ||
               !payload.containsKey('answer') ||
+              (includePreview && !payload.containsKey('preview')) ||
               payload['groundingRef'] != groundingRef ||
+              (answer == null && payload['preview'] != null) ||
               (answer != null &&
                   (answer is! String ||
                       answer.isEmpty ||
                       utf8.encode(answer).length > 6000))) {
             throw const FormatException('Invalid grounding result');
           }
-          return answer;
+          if (answer == null) return null;
+          final preview = payload['preview'];
+          return GroundedChatResult(
+            answer as String,
+            preview: preview == null
+                ? null
+                : SchedulePreview.decode(preview, scope.tenantId),
+          );
         }
         if (body == null) {
           if (event['type'] != 'chat.status' ||

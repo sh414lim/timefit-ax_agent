@@ -178,6 +178,23 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     if (_showNewMessages) setState(() => _showNewMessages = false);
   }
 
+  void _showLatestPreview(String messageId) {
+    if (!_controller.hasClients ||
+        _userScrollActive ||
+        _controller.position.isScrollingNotifier.value ||
+        _controller.position.extentAfter > _latestThreshold) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          !_userScrollActive &&
+          widget.messages.isNotEmpty &&
+          widget.messages.last.clientMessageId == messageId) {
+        _jumpToLatest();
+      }
+    });
+  }
+
   _VisibleAnchor? _captureVisibleAnchor() {
     for (final ChatMessage message in widget.messages) {
       final BuildContext? rowContext =
@@ -291,6 +308,9 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
                       requestId: requestId,
                       reference: message.clientMessageId,
                       open: widget.onOpenGrounding,
+                      autoOpen: index == widget.messages.length - 1,
+                      onPreviewShown: () =>
+                          _showLatestPreview(message.clientMessageId),
                     )
                   else
                     MessageBubble(

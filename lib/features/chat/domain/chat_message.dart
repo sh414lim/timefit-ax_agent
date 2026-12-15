@@ -1,8 +1,10 @@
+import 'schedule_preview.dart';
+
 enum MessageDeliveryState { pending, uploading, sending, sent, failed }
 
 const groundedMessageIdPrefix = 'production-grounded:';
 typedef OpenGrounding =
-    Future<String?> Function(String requestId, String reference);
+    Future<GroundedChatResult?> Function(String requestId, String reference);
 
 enum ChatRequestStatus {
   inputRejected,

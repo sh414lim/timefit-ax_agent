@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../domain/schedule_preview.dart';
 import 'production_chat_transport.dart';
 
 Uri decodeProductionChatEndpoint(Object? raw, DateTime now) {
@@ -149,7 +150,7 @@ final class DirectoryProductionChatApi
   ) async => transport(await resolve()).send(scope, id, body);
 
   @override
-  Future<String?> openGrounding(
+  Future<GroundedChatResult?> openGrounding(
     ProductionChatScope scope,
     String requestId,
     String reference,
