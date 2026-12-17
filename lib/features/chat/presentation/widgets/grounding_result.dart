@@ -32,6 +32,7 @@ class _GroundingResultState extends State<GroundingResult>
   GroundedChatResult? _result;
   String? _notice;
   bool _loading = false;
+  bool _restorePreviewOnResume = false;
   Timer? _expiry;
   int _generation = 0;
 
@@ -39,7 +40,7 @@ class _GroundingResultState extends State<GroundingResult>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _openLatestAfterFrame();
+    _openAfterFrame();
   }
 
   @override
@@ -48,17 +49,28 @@ class _GroundingResultState extends State<GroundingResult>
     final changed =
         widget.requestId != oldWidget.requestId ||
         widget.reference != oldWidget.reference;
-    if (widget.open == null || changed) _clear();
+    if (widget.open == null || changed) {
+      _restorePreviewOnResume = false;
+      _clear();
+    }
     if (changed || oldWidget.open == null || !oldWidget.autoOpen) {
-      _openLatestAfterFrame();
+      _openAfterFrame();
     }
   }
 
-  void _openLatestAfterFrame() {
-    if (!widget.autoOpen || widget.open == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.autoOpen && _result == null) unawaited(_open());
+  void _openAfterFrame({bool restore = false}) {
+    if ((!widget.autoOpen && !restore) || widget.open == null) return;
+    final generation = _generation;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      if (mounted &&
+          generation == _generation &&
+          (widget.autoOpen || restore) &&
+          _result == null) {
+        unawaited(_open());
+      }
     });
+    binding.ensureVisualUpdate();
   }
 
   void _clear() {
@@ -71,12 +83,23 @@ class _GroundingResultState extends State<GroundingResult>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) setState(_clear);
+    if (state == AppLifecycleState.resumed) {
+      _openAfterFrame(restore: _restorePreviewOnResume);
+      _restorePreviewOnResume = false;
+      return;
+    }
+    _restorePreviewOnResume |= _result?.preview != null;
+    setState(_clear);
   }
 
   Future<void> _open({SchedulePreview? detail}) async {
     final read = widget.open;
-    if (read == null || _loading) return;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (read == null ||
+        _loading ||
+        (lifecycle != null && lifecycle != AppLifecycleState.resumed)) {
+      return;
+    }
     setState(() {
       _expiry?.cancel();
       _notice = null;
