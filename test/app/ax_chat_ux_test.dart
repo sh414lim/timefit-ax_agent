@@ -397,8 +397,17 @@ void main() {
         checkCanvas('새 대화');
         await _tap(tester, find.byTooltip('첨부 추가'));
         expect(find.text('첨부 파일'), findsOneWidget);
-        await _tap(tester, find.text('파일 선택'));
+        final filePicker = find.text('파일 선택');
         final chip = find.bySemanticsLabel('첨부 application/pdf, 대기 중');
+        await tester.ensureVisible(filePicker);
+        await tester.tap(filePicker);
+        // File staging uses real I/O while the loading indicator keeps animating.
+        final pickerWait = Stopwatch()..start();
+        while (chip.evaluate().isEmpty &&
+            pickerWait.elapsed < const Duration(seconds: 5)) {
+          await _settle(tester);
+        }
+        expect(chip, findsOneWidget);
         await _tap(tester, chip);
         checkCanvas('fixture.pdf');
         expect(find.text('검사용 PDF'), findsOneWidget);
