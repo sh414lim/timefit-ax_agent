@@ -217,6 +217,7 @@ final class AuthenticatedChatController extends ChangeNotifier
         grant: grant,
         api: apiFactory(current),
         isCurrentSession: () => _current(current, admittedEpoch),
+        isAppForeground: () => _foreground,
         onAuthorityChanged: () {
           unawaited(refresh());
         },

@@ -27,6 +27,7 @@ final class AuthenticatedChatResources {
     required this.directory,
     required this.api,
     required this.isCurrentSession,
+    required this.isAppForeground,
     required this.onAuthorityChanged,
   }) {
     repository = MessageRepositoryImpl(
@@ -59,6 +60,7 @@ final class AuthenticatedChatResources {
     required VerifiedChatGrant grant,
     required ProductionChatApi api,
     required bool Function() isCurrentSession,
+    required bool Function() isAppForeground,
     void Function()? onAuthorityChanged,
   }) async {
     await directory.create(recursive: true);
@@ -88,6 +90,7 @@ final class AuthenticatedChatResources {
         directory: directory,
         api: api,
         isCurrentSession: isCurrentSession,
+        isAppForeground: isAppForeground,
         onAuthorityChanged: onAuthorityChanged ?? () {},
       );
     } on Object {
@@ -102,6 +105,7 @@ final class AuthenticatedChatResources {
   final Directory directory;
   final ProductionChatApi api;
   final bool Function() isCurrentSession;
+  final bool Function() isAppForeground;
   final void Function() onAuthorityChanged;
   late final MessageRepositoryImpl repository;
   late final ComposerController composer;
@@ -122,13 +126,17 @@ final class AuthenticatedChatResources {
     String reference,
   ) async {
     final transport = api;
-    if (!usable || !_foreground || transport is! GroundedChatApi) return null;
+    // Grounding authenticates each read with a fresh gateway ticket. It can
+    // use the active session while the outbox waits for its admission refresh.
+    if (!usable || !isAppForeground() || transport is! GroundedChatApi) {
+      return null;
+    }
     final answer = await (transport as GroundedChatApi).openGrounding(
       grant.scope,
       requestId,
       reference,
     );
-    return usable && _foreground ? answer : null;
+    return usable && isAppForeground() ? answer : null;
   }
 
   OutboxWorker _newWorker() => OutboxWorker(

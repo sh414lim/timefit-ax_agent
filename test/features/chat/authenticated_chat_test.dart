@@ -7,6 +7,7 @@ import 'package:timefit_native/features/chat/application/chat_session_coordinato
 import 'package:timefit_native/features/chat/authenticated/authenticated_chat_backend.dart';
 import 'package:timefit_native/features/chat/authenticated/authenticated_chat_controller.dart';
 import 'package:timefit_native/features/chat/authenticated/authenticated_chat_store.dart';
+import 'package:timefit_native/features/chat/domain/schedule_preview.dart';
 import 'package:timefit_native/features/chat/infrastructure/production_chat_transport.dart';
 
 const subject = '11111111-1111-4111-8111-111111111111';
@@ -82,12 +83,25 @@ class Backend implements AuthenticatedChatBackend {
   }
 }
 
-class Api implements ProductionChatApi {
+class Api implements ProductionChatApi, GroundedChatApi {
   final turns = <String, ProductionChatTurn>{};
   int sends = 0;
   int lookups = 0;
+  int groundingReads = 0;
   bool loseReceipt = false;
   ProductionChatFailure? lookupFailure;
+  Future<GroundedChatResult?>? groundingResult;
+
+  @override
+  Future<GroundedChatResult?> openGrounding(
+    ProductionChatScope scope,
+    String requestId,
+    String reference,
+  ) async {
+    groundingReads++;
+    return await groundingResult;
+  }
+
   @override
   Future<ProductionChatTurn?> lookup(
     ProductionChatScope scope,
@@ -341,6 +355,53 @@ void main() {
         );
         expect(api.lookups, greaterThan(0));
         expect(api.sends, 0);
+      },
+    );
+
+    test(
+      'grounding rechecks on return while outbox admission is pending',
+      () async {
+        final controller = create();
+        await controller.refresh();
+        final runtime = controller.resources!;
+        final before = api.lookups;
+        const result = GroundedChatResult('합성 근무표');
+        api.groundingResult = Future.value(result);
+
+        controller.setForeground(false);
+        expect(await runtime.openGrounding(assistant, assistant), isNull);
+        expect(api.groundingReads, 0);
+
+        final admission = Completer<void>();
+        backend.opening = admission;
+        try {
+          controller.setForeground(true);
+          expect(
+            await runtime.openGrounding(assistant, assistant),
+            same(result),
+          );
+          expect(api.groundingReads, 1);
+          expect(
+            runtime.connection.state.phase,
+            ChatConnectionPhase.background,
+          );
+          expect(api.lookups, before);
+
+          final lateResult = Completer<GroundedChatResult?>();
+          api.groundingResult = lateResult.future;
+          final reading = runtime.openGrounding(assistant, assistant);
+          backend.failure = const AuthenticatedChatFailure(
+            'chat_authority_invalid',
+          );
+          admission.complete();
+          await controller.refresh();
+          expect(runtime.usable, isFalse);
+          lateResult.complete(result);
+          expect(await reading, isNull);
+          expect(api.sends, 0);
+        } finally {
+          if (!admission.isCompleted) admission.complete();
+        }
       },
     );
 
