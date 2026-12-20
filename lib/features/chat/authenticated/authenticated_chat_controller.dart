@@ -31,6 +31,7 @@ final class AuthenticatedChatController extends ChangeNotifier
   List<ChatOrganization> organizations = const [];
   ChatOrganization? organization;
   AuthenticatedChatResources? resources;
+  ChatAccountSetup? accountSetup;
   String? errorCode;
   bool busy = false;
   bool _closed = false;
@@ -38,6 +39,9 @@ final class AuthenticatedChatController extends ChangeNotifier
   bool _foreground = true;
   Future<void>? _closing;
   int _epoch = 0;
+
+  bool get hasVerifiedIdentity =>
+      identity != null && backend.currentBinding == identity?.binding;
 
   @override
   LocalChatSessionState get state => _local.cleanupPending
@@ -49,7 +53,10 @@ final class AuthenticatedChatController extends ChangeNotifier
   void start() {
     _authChanges = backend.changes.listen(
       (_) {
-        if (backend.currentBinding != identity?.binding) _fence();
+        if (backend.currentBinding != identity?.binding) {
+          accountSetup = null;
+          _fence();
+        }
         unawaited(refresh());
       },
       onError: (Object _, StackTrace __) {
@@ -95,6 +102,7 @@ final class AuthenticatedChatController extends ChangeNotifier
               identity = null;
               organizations = const [];
               organization = null;
+              accountSetup = null;
             }
           } on Object {
             /* Retry remains blocked. */
@@ -103,7 +111,21 @@ final class AuthenticatedChatController extends ChangeNotifier
         // No backend exception, token, prompt, or user data reaches a log/UI.
         errorCode = _local.cleanupPending
             ? 'local_cleanup_pending'
-            : 'chat_setup_failed';
+            : switch (error) {
+                AuthenticatedChatFailure(:final code)
+                    when const {
+                      'invalid_credentials',
+                      'email_not_confirmed',
+                      'account_rate_limited',
+                      'sign_in_failed',
+                      'account_exists',
+                      'registration_input_invalid',
+                      'registration_failed',
+                      'invitation_failed',
+                    }.contains(code) =>
+                  code,
+                _ => 'chat_setup_failed',
+              };
       } finally {
         busy = false;
         _notify();
@@ -115,6 +137,30 @@ final class AuthenticatedChatController extends ChangeNotifier
 
   Future<void> signIn(String email, String password) => _enqueue(() async {
     await backend.signIn(email, password);
+    await _refresh();
+  });
+
+  Future<bool> register(ChatRegistration registration) async {
+    var registered = false;
+    await _enqueue(() async {
+      if (backend.currentBinding != null || _signingOut) return;
+      await backend.register(registration);
+      registered = true;
+    });
+    return registered;
+  }
+
+  Future<void> acceptInvitation() => _enqueue(() async {
+    final current = identity;
+    final invite = accountSetup?.invite;
+    if (current == null || invite == null || !hasVerifiedIdentity) return;
+    try {
+      await backend.acceptInvitation(current, invite.id);
+    } on AuthenticatedChatFailure {
+      rethrow;
+    } on Object {
+      throw const AuthenticatedChatFailure('invitation_failed');
+    }
     await _refresh();
   });
 
@@ -130,6 +176,7 @@ final class AuthenticatedChatController extends ChangeNotifier
       identity = null;
       organization = null;
       organizations = const [];
+      accountSetup = null;
     }
     final epoch = _epoch;
     final verified = await backend.verifyIdentity();
@@ -154,9 +201,17 @@ final class AuthenticatedChatController extends ChangeNotifier
         await _dropResources();
       }
       organization = null;
-      if (list.isEmpty) errorCode = 'no_active_membership';
+      if (list.isEmpty) {
+        accountSetup = null;
+        final setupEpoch = _epoch;
+        final setup = await backend.accountSetup(verified);
+        if (!_current(verified, setupEpoch)) return;
+        accountSetup = setup;
+        errorCode = 'no_active_membership';
+      }
       return;
     }
+    accountSetup = null;
     await _open(verified, target);
   }
 
@@ -264,6 +319,7 @@ final class AuthenticatedChatController extends ChangeNotifier
       identity = null;
       organization = null;
       organizations = const [];
+      accountSetup = null;
       _signingOut = false;
     });
   }
@@ -277,6 +333,7 @@ final class AuthenticatedChatController extends ChangeNotifier
       if (previous != null) await store.purgeIdentity(previous);
       await backend.signOut();
       identity = null;
+      accountSetup = null;
       _signingOut = false;
     }
     await _refresh();

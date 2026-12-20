@@ -99,6 +99,41 @@ final class ChatOrganization {
   final String name;
 }
 
+enum ChatAccountRole { manager, employee }
+
+final class ChatRegistration {
+  const ChatRegistration({
+    required this.email,
+    required this.password,
+    required this.displayName,
+    required this.role,
+    this.organizationName,
+  });
+
+  final String email;
+  final String password;
+  final String displayName;
+  final ChatAccountRole role;
+  final String? organizationName;
+}
+
+final class ChatAccountSetup {
+  const ChatAccountSetup({required this.role, this.employeeCode, this.invite});
+
+  final ChatAccountRole role;
+  final String? employeeCode;
+  final ChatInvitation? invite;
+}
+
+final class ChatInvitation {
+  ChatInvitation({required this.id, required this.organizationName}) {
+    requireChatUuid(id);
+  }
+
+  final String id;
+  final String organizationName;
+}
+
 String chatNamespaceDigest(String value) =>
     sha256.convert(utf8.encode(value)).toString();
 
@@ -179,6 +214,9 @@ abstract interface class AuthenticatedChatBackend {
   Stream<void> get changes;
   Future<ChatAuthIdentity?> verifyIdentity();
   Future<void> signIn(String email, String password);
+  Future<void> register(ChatRegistration registration);
+  Future<ChatAccountSetup?> accountSetup(ChatAuthIdentity identity);
+  Future<void> acceptInvitation(ChatAuthIdentity identity, String invitationId);
   Future<void> signOut();
   Future<String?> accessToken(ChatAuthIdentity identity);
   Future<List<ChatOrganization>> organizations(ChatAuthIdentity identity);
@@ -252,10 +290,118 @@ final class SupabaseAuthenticatedChatBackend
 
   @override
   Future<void> signIn(String email, String password) async {
-    await client.auth.signInWithPassword(
-      email: email.trim(),
-      password: password,
+    try {
+      await client.auth.signInWithPassword(
+        email: email.trim(),
+        password: password,
+      );
+    } on AuthException catch (error) {
+      final code = switch (error.code) {
+        'invalid_credentials' => 'invalid_credentials',
+        'email_not_confirmed' => 'email_not_confirmed',
+        _ =>
+          error.statusCode == '429' ? 'account_rate_limited' : 'sign_in_failed',
+      };
+      throw AuthenticatedChatFailure(code);
+    }
+  }
+
+  @override
+  Future<void> register(ChatRegistration registration) async {
+    try {
+      final response = await client.functions
+          .invoke(
+            'register-user',
+            body: {
+              'email': registration.email.trim().toLowerCase(),
+              'password': registration.password,
+              'displayName': registration.displayName.trim(),
+              'accountType': registration.role.name,
+              'organizationName': registration.role == ChatAccountRole.manager
+                  ? registration.organizationName?.trim()
+                  : null,
+            },
+          )
+          .timeout(const Duration(seconds: 20));
+      final data = response.data;
+      if (response.status != 201 || data is! Map || data['userId'] is! String) {
+        throw const AuthenticatedChatFailure('registration_failed');
+      }
+      requireChatUuid(data['userId'] as String);
+    } on FunctionException catch (error) {
+      final details = error.details;
+      final reason = details is Map ? details['error'] : null;
+      final code = switch (error.status) {
+        409 => 'account_exists',
+        429 => 'account_rate_limited',
+        400
+            when const {
+              'invalid_signup_input',
+              'invalid_role',
+              'display_name_required',
+              'organization_name_required',
+            }.contains(reason) =>
+          'registration_input_invalid',
+        _ => 'registration_failed',
+      };
+      throw AuthenticatedChatFailure(code);
+    }
+  }
+
+  @override
+  Future<ChatAccountSetup?> accountSetup(ChatAuthIdentity identity) async {
+    final token = await accessToken(identity);
+    if (token == null)
+      throw const AuthenticatedChatFailure('auth_session_changed');
+    final response = await client.functions
+        .invoke('get-user-context', headers: {'Authorization': 'Bearer $token'})
+        .timeout(const Duration(seconds: 12));
+    if (currentBinding != identity.binding) {
+      throw const AuthenticatedChatFailure('auth_session_changed');
+    }
+    final data = response.data;
+    if (data is! Map) return null;
+    final profile = data['profile'];
+    if (profile is! Map || profile['id'] != identity.subject) return null;
+    final role = switch (profile['role']) {
+      'manager' => ChatAccountRole.manager,
+      'employee' => ChatAccountRole.employee,
+      _ => null,
+    };
+    if (role == null) return null;
+    final employeeCode = profile['employee_code'];
+    final invitation = data['invitation'];
+    ChatInvitation? invite;
+    if (invitation case {
+      'status': 'pending',
+      'id': final String id,
+      'timefit_user_organizations': {'name': final String name},
+    } when name.trim().isNotEmpty) {
+      invite = ChatInvitation(id: id, organizationName: name.trim());
+    }
+    return ChatAccountSetup(
+      role: role,
+      employeeCode: employeeCode is String ? employeeCode : null,
+      invite: invite,
     );
+  }
+
+  @override
+  Future<void> acceptInvitation(
+    ChatAuthIdentity identity,
+    String invitationId,
+  ) async {
+    requireChatUuid(invitationId);
+    if (currentBinding != identity.binding) {
+      throw const AuthenticatedChatFailure('auth_session_changed');
+    }
+    await client.rpc<Object?>(
+      'timefit_user_accept_invitation',
+      params: {'p_invitation_id': invitationId},
+    );
+    if (currentBinding != identity.binding) {
+      throw const AuthenticatedChatFailure('auth_session_changed');
+    }
   }
 
   @override
