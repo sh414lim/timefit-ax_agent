@@ -1,5 +1,9 @@
 import 'package:flutter/foundation.dart';
 
+import 'https_origin.dart';
+
+const timeFitProductionWebHost = 'timefit-omega.vercel.app';
+
 final class SchedulePreview {
   const SchedulePreview._(this.organizationId, this.workplace, this.date);
 
@@ -30,12 +34,13 @@ final class SchedulePreview {
   final String workplace;
   final String date;
 
-  Uri detailUrl() {
+  Uri detailUrl({Uri? approvedOrigin}) {
+    const defaultOrigin = 'https://$timeFitProductionWebHost';
     const configuredOrigin = String.fromEnvironment(
       'TIMEFIT_AX_SAAS_ORIGIN',
-      defaultValue: 'https://timefit-omega.vercel.app',
+      defaultValue: defaultOrigin,
     );
-    final origin = Uri.parse(configuredOrigin);
+    final origin = approvedOrigin ?? Uri.parse(configuredOrigin);
     final local =
         kDebugMode &&
         origin.scheme == 'http' &&
@@ -45,9 +50,10 @@ final class SchedulePreview {
         origin.path.isEmpty &&
         !origin.hasQuery &&
         !origin.hasFragment;
-    if (!local && configuredOrigin != 'https://timefit-omega.vercel.app') {
-      throw const FormatException('Invalid TimeFit SaaS origin');
-    }
+    final allowed = approvedOrigin == null
+        ? local || configuredOrigin == defaultOrigin
+        : isNamedHttpsOrigin(approvedOrigin);
+    if (!allowed) throw const FormatException('Invalid TimeFit SaaS origin');
     return origin.replace(
       path: '/',
       queryParameters: {
@@ -60,8 +66,19 @@ final class SchedulePreview {
 }
 
 final class GroundedChatResult {
-  const GroundedChatResult(this.answer, {this.preview});
+  const GroundedChatResult(
+    this.answer, {
+    this.preview,
+    this.detailOrigin,
+    this.webDetailEnabled = true,
+  });
 
   final String answer;
   final SchedulePreview? preview;
+  final Uri? detailOrigin;
+  final bool webDetailEnabled;
+
+  Uri? detailUrl() => webDetailEnabled
+      ? preview?.detailUrl(approvedOrigin: detailOrigin)
+      : null;
 }

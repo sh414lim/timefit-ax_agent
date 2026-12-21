@@ -8,39 +8,50 @@ import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../app/theme/app_theme.dart';
+import '../../../app/widgets/ax_hologram_chrome.dart';
+import '../../../src/app_environment.dart';
 import '../application/chat_session_coordinator.dart';
 import '../infrastructure/production_chat_directory.dart';
 import '../infrastructure/production_chat_transport.dart';
-import '../presentation/chat_screen.dart';
 import '../presentation/chat_session_gate.dart';
+import 'authenticated_account_access.dart';
+import 'authenticated_account_entry.dart';
 import 'authenticated_chat_backend.dart';
 import 'authenticated_chat_controller.dart';
 import 'authenticated_chat_store.dart';
+import 'authenticated_chat_workspace.dart';
 import 'local_qa_trust.dart';
 
-Future<void> runAuthenticatedChatApp() async {
+Future<void> runAuthenticatedChatApp(AppEnvironment environment) async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
-    final config = AuthenticatedChatConfiguration.fromEnvironment();
+    final config = AuthenticatedChatConfiguration.fromEnvironment(environment);
     final qaContext = config.localQa
         ? createLocalQaTrust(
             const String.fromEnvironment('TIMEFIT_AX_LOCAL_QA_CA_DER'),
           )
         : null;
-    final qaNamespace = config.localQa
-        ? chatNamespaceDigest('${config.supabaseOrigin}|${config.chatOrigin}')
-        : null;
+    final axContext = config.stagingAxCa.isEmpty
+        ? qaContext
+        : createLocalQaTrust(config.stagingAxCa);
+    final namespace = config.isolatedStorageNamespace;
+    final authStoragePrefix = config.localQa
+        ? 'timefit-ax-local-qa'
+        : 'timefit-ax-staging';
+    final chatStorageDirectory = config.localQa
+        ? 'authenticated-chat-qa-v1'
+        : 'authenticated-chat-staging-v1';
     final supabase = await Supabase.initialize(
       url: config.supabaseOrigin.toString(),
       publishableKey: config.publishableKey,
-      httpClient: qaContext == null
+      httpClient: namespace == null
           ? null
-          : _LocalQaAuthClient(config.supabaseOrigin.origin, qaContext),
-      authOptions: qaNamespace == null
+          : _PinnedAuthClient(config.supabaseOrigin.origin, qaContext),
+      authOptions: namespace == null
           ? const FlutterAuthClientOptions()
           : FlutterAuthClientOptions(
               localStorage: SharedPreferencesLocalStorage(
-                persistSessionKey: 'timefit-ax-local-qa-$qaNamespace',
+                persistSessionKey: '$authStoragePrefix-$namespace',
               ),
             ),
       debug: false,
@@ -51,9 +62,9 @@ Future<void> runAuthenticatedChatApp() async {
       backend: backend,
       store: AuthenticatedChatStore(
         Directory(
-          qaNamespace == null
+          namespace == null
               ? '${support.path}/authenticated-chat-v1'
-              : '${support.path}/authenticated-chat-qa-v1/$qaNamespace',
+              : '${support.path}/$chatStorageDirectory/$namespace',
         ),
       ),
       apiFactory: (identity) {
@@ -63,9 +74,12 @@ Future<void> runAuthenticatedChatApp() async {
           allowedHosts: {origin.authority},
           accessToken: token,
           modelProvider: config.modelProvider,
-          clientFactory: qaContext == null
+          staging: environment == AppEnvironment.staging,
+          requireSchedulePreview: !config.stagingChatOnly,
+          scheduleWebOrigin: config.scheduleWebOrigin,
+          clientFactory: axContext == null
               ? null
-              : () => HttpClient(context: qaContext),
+              : () => HttpClient(context: axContext),
         );
         if (!config.useDirectory) return transport(config.chatOrigin);
         final directory = ProductionChatDirectory(accessToken: token);
@@ -90,8 +104,8 @@ Future<void> runAuthenticatedChatApp() async {
   }
 }
 
-final class _LocalQaAuthClient extends IOClient {
-  _LocalQaAuthClient(this._origin, SecurityContext context)
+final class _PinnedAuthClient extends IOClient {
+  _PinnedAuthClient(this._origin, SecurityContext? context)
     : super(HttpClient(context: context)..findProxy = (_) => 'DIRECT');
 
   final String _origin;
@@ -99,7 +113,7 @@ final class _LocalQaAuthClient extends IOClient {
   @override
   Future<IOStreamedResponse> send(BaseRequest request) {
     if (request.url.origin != _origin) {
-      throw const FormatException('authenticated_chat_local_qa_origin_invalid');
+      throw const FormatException('authenticated_chat_auth_origin_invalid');
     }
     request.followRedirects = false;
     return super.send(request);
@@ -145,6 +159,7 @@ class _AuthenticatedChatAppState extends State<AuthenticatedChatApp>
     title: 'TimeFit AX',
     theme: AppTheme.light(),
     darkTheme: AppTheme.dark(),
+    themeMode: ThemeMode.dark,
     home: ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
@@ -158,170 +173,24 @@ class _AuthenticatedChatAppState extends State<AuthenticatedChatApp>
             ),
           );
         }
-        if (resources?.usable == true) {
-          return Scaffold(
-            body: SafeArea(
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Text(
-                          controller.organization?.name ?? 'TimeFit AX',
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: controller.busy ? null : controller.signOut,
-                        child: const Text('로그아웃'),
-                      ),
-                    ],
-                  ),
-                  Expanded(
-                    child: ChatSessionGate(
-                      coordinator: controller,
-                      child: ChatScreen.repository(
-                        title: 'TimeFit AX',
-                        repository: resources!.repository,
-                        conversationId: resources.grant.scope.conversationId,
-                        composerController: resources.composer,
-                        connectionController: resources.connection,
-                        onOpenGrounding: resources.openGrounding,
-                        axBranding: true,
-                      ),
-                    ),
-                  ),
-                ],
+        if (resources != null && resources.usable) {
+          return AxHologramPageFrame(
+            child: ChatSessionGate(
+              coordinator: controller,
+              child: AuthenticatedChatWorkspace(
+                key: ObjectKey(resources),
+                resources: resources,
+                organizationName: controller.organization?.name ?? 'TimeFit AX',
+                onSignOut: controller.signOut,
               ),
             ),
           );
         }
-        if (controller.identity == null)
-          return _LoginScreen(controller: controller);
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('TimeFit AX'),
-            actions: [
-              TextButton(
-                onPressed: controller.busy ? null : controller.signOut,
-                child: const Text('로그아웃'),
-              ),
-            ],
-          ),
-          body: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.all(24),
-                children: [
-                  const Text('채팅할 조직을 선택해 주세요.'),
-                  if (controller.busy) const LinearProgressIndicator(),
-                  if (controller.errorCode != null)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 16),
-                      child: Text('연결을 완료하지 못했습니다. 네트워크와 조직 접근 권한을 확인해 주세요.'),
-                    ),
-                  for (final organization in controller.organizations)
-                    ListTile(
-                      title: Text(organization.name),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: controller.busy
-                          ? null
-                          : () => controller.selectOrganization(organization),
-                    ),
-                  TextButton(
-                    onPressed: controller.busy ? null : controller.refresh,
-                    child: const Text('다시 확인'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
+        if (!controller.hasVerifiedIdentity) {
+          return AuthenticatedAccountEntry(controller: controller);
+        }
+        return AuthenticatedAccountAccess(controller: controller);
       },
-    ),
-  );
-}
-
-class _LoginScreen extends StatefulWidget {
-  const _LoginScreen({required this.controller});
-  final AuthenticatedChatController controller;
-  @override
-  State<_LoginScreen> createState() => _LoginScreenState();
-}
-
-class _LoginScreenState extends State<_LoginScreen> {
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-  @override
-  void dispose() {
-    _email.dispose();
-    _password.dispose();
-    super.dispose();
-  }
-
-  Future<void> _login() async {
-    final password = _password.text;
-    _password.clear();
-    FocusScope.of(context).unfocus();
-    await widget.controller.signIn(_email.text, password);
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'TimeFit AX 로그인',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                const SizedBox(height: 12),
-                const Text('기존 TimeFit 계정으로 로그인해 주세요.'),
-                const SizedBox(height: 24),
-                TextField(
-                  controller: _email,
-                  enabled: !widget.controller.busy,
-                  keyboardType: TextInputType.emailAddress,
-                  autocorrect: false,
-                  textCapitalization: TextCapitalization.none,
-                  decoration: const InputDecoration(labelText: '이메일'),
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _password,
-                  enabled: !widget.controller.busy,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(labelText: '비밀번호'),
-                  onSubmitted: (_) {
-                    if (!widget.controller.busy) unawaited(_login());
-                  },
-                ),
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: widget.controller.busy ? null : _login,
-                  child: Text(widget.controller.busy ? '확인 중…' : '로그인'),
-                ),
-                if (widget.controller.errorCode != null)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 16),
-                    child: Text('로그인하지 못했습니다. 계정과 네트워크를 확인해 주세요.'),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
     ),
   );
 }
