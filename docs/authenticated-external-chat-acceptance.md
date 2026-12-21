@@ -30,6 +30,9 @@ with the following settings.
 | `TIMEFIT_AX_MODEL_PROVIDER` | `openai-api` |
 | `TIMEFIT_AX_LOCAL_QA` / `TIMEFIT_AX_USE_DIRECTORY` | `false` |
 | `TIMEFIT_AX_SAAS_ORIGIN` | Optional verified QA TimeFit web origin for external schedule details |
+| `TIMEFIT_AX_STAGING_USE_PRODUCTION_AUTH` | Explicit opt-in for a staging run approved to share the production Auth project |
+| `TIMEFIT_AX_STAGING_AX_CA_DER` | Optional base64 DER QA trust certificate for the staging AX host |
+| `TIMEFIT_AX_STAGING_CHAT_ONLY` | Explicit check of general authenticated chat against a server without schedule support. Leave the QA web origin unset. |
 
 ```sh
 flutter build appbundle --release --flavor staging --target lib/main_staging.dart \
@@ -40,13 +43,16 @@ flutter build ios --release --no-codesign --flavor staging --target lib/main_sta
 
 Use the validated QA proxy address when the server operator hands it over.
 For staging the app pins Auth requests to the configured HTTPS origin, uses the
-system certificate trust, and keeps credentials and chat storage in a namespace
-derived from the two QA origins. Start with a fresh test account for a new QA
+system certificate trust for Auth, and keeps credentials and chat storage in a
+namespace derived from the configured Auth and AX origins. A staging AX
+certificate, when configured, replaces the system trust roots for AX HTTPS
+and WSS only. Start with an authorized test account for a new QA
 namespace. Staging keeps the authorized schedule card visible when the QA
 website is unavailable and omits the browser action until its QA URL is
 configured. The staging WSS handshake requires `openai-api`,
 `resultContractVersion=3`, and `schedulePreviewVersion=1` before sending a
-command. Supabase credentials for the server, model keys, and the schedule DSN
+command. The chat-only profile also accepts contract version 2 for general
+chat. Supabase credentials for the server, model keys, and the schedule DSN
 belong in the server's private configuration.
 
 The unsigned iOS build checks compilation. TestFlight and Play distribution

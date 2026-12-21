@@ -31,6 +31,9 @@ Future<void> runAuthenticatedChatApp(AppEnvironment environment) async {
             const String.fromEnvironment('TIMEFIT_AX_LOCAL_QA_CA_DER'),
           )
         : null;
+    final axContext = config.stagingAxCa.isEmpty
+        ? qaContext
+        : createLocalQaTrust(config.stagingAxCa);
     final namespace = config.isolatedStorageNamespace;
     final authStoragePrefix = config.localQa
         ? 'timefit-ax-local-qa'
@@ -72,10 +75,11 @@ Future<void> runAuthenticatedChatApp(AppEnvironment environment) async {
           accessToken: token,
           modelProvider: config.modelProvider,
           staging: environment == AppEnvironment.staging,
+          requireSchedulePreview: !config.stagingChatOnly,
           scheduleWebOrigin: config.scheduleWebOrigin,
-          clientFactory: qaContext == null
+          clientFactory: axContext == null
               ? null
-              : () => HttpClient(context: qaContext),
+              : () => HttpClient(context: axContext),
         );
         if (!config.useDirectory) return transport(config.chatOrigin);
         final directory = ProductionChatDirectory(accessToken: token);

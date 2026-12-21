@@ -19,6 +19,9 @@ final class AuthenticatedChatConfiguration {
     this.environment = AppEnvironment.dev,
     this.useDirectory = false,
     this.localQa = false,
+    this.useProductionAuthForStaging = false,
+    this.stagingAxCa = '',
+    this.stagingChatOnly = false,
     this.modelProvider = ProductionChatModelProvider.openAiApi,
     this.scheduleWebOrigin,
   }) {
@@ -27,6 +30,12 @@ final class AuthenticatedChatConfiguration {
         publishableKey.length > 512 ||
         publishableKey.contains(RegExp(r'\s'))) {
       throw const FormatException('authenticated_chat_configuration_invalid');
+    }
+    if ((useProductionAuthForStaging ||
+            stagingAxCa.isNotEmpty ||
+            stagingChatOnly) &&
+        environment != AppEnvironment.staging) {
+      throw const FormatException('authenticated_chat_staging_invalid');
     }
     if (localQa) {
       if (environment != AppEnvironment.dev ||
@@ -40,9 +49,13 @@ final class AuthenticatedChatConfiguration {
       return;
     }
     if (environment == AppEnvironment.staging) {
+      final validAuthOrigin = useProductionAuthForStaging
+          ? supabaseOrigin.toString() == 'https://$_productionAuthHost'
+          : _isStagingOrigin(supabaseOrigin);
       if (useDirectory ||
+          (stagingChatOnly && scheduleWebOrigin != null) ||
           modelProvider != ProductionChatModelProvider.openAiApi ||
-          !_isStagingOrigin(supabaseOrigin) ||
+          !validAuthOrigin ||
           !_isStagingOrigin(chatOrigin) ||
           (scheduleWebOrigin != null &&
               !_isStagingOrigin(scheduleWebOrigin!))) {
@@ -82,6 +95,13 @@ final class AuthenticatedChatConfiguration {
       ),
       useDirectory: const bool.fromEnvironment('TIMEFIT_AX_USE_DIRECTORY'),
       localQa: const bool.fromEnvironment('TIMEFIT_AX_LOCAL_QA'),
+      useProductionAuthForStaging: const bool.fromEnvironment(
+        'TIMEFIT_AX_STAGING_USE_PRODUCTION_AUTH',
+      ),
+      stagingAxCa: const String.fromEnvironment('TIMEFIT_AX_STAGING_AX_CA_DER'),
+      stagingChatOnly: const bool.fromEnvironment(
+        'TIMEFIT_AX_STAGING_CHAT_ONLY',
+      ),
       scheduleWebOrigin:
           environment == AppEnvironment.staging && webOrigin.isNotEmpty
           ? Uri.parse(webOrigin)
@@ -108,6 +128,9 @@ final class AuthenticatedChatConfiguration {
   final Uri chatOrigin;
   final bool useDirectory;
   final bool localQa;
+  final bool useProductionAuthForStaging;
+  final String stagingAxCa;
+  final bool stagingChatOnly;
   final ProductionChatModelProvider modelProvider;
   final Uri? scheduleWebOrigin;
 

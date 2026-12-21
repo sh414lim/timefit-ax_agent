@@ -222,6 +222,7 @@ final class ProductionChatTransport
     required this.accessToken,
     this.modelProvider = ProductionChatModelProvider.openAiApi,
     this.staging = false,
+    this.requireSchedulePreview = true,
     this.scheduleWebOrigin,
     HttpClient Function()? clientFactory,
   }) : _clientFactory = clientFactory ?? HttpClient.new {
@@ -237,6 +238,7 @@ final class ProductionChatTransport
   final Future<String?> Function() accessToken;
   final ProductionChatModelProvider modelProvider;
   final bool staging;
+  final bool requireSchedulePreview;
   final Uri? scheduleWebOrigin;
   final HttpClient Function() _clientFactory;
 
@@ -383,7 +385,12 @@ final class ProductionChatTransport
       }
       requireProductionAuthorityRevision(scope, readyPayload);
       requireProductionModelProvider(modelProvider, readyPayload);
-      if (staging) requireStagingScheduleContract(readyPayload);
+      if (staging) {
+        requireStagingScheduleContract(
+          readyPayload,
+          requireSchedulePreview: requireSchedulePreview,
+        );
+      }
       final advertised = readyPayload['resultContractVersion'];
       final version = advertised is int && (advertised == 2 || advertised == 3)
           ? advertised
@@ -517,9 +524,18 @@ void requireProductionModelProvider(
   }
 }
 
-void requireStagingScheduleContract(Map<String, dynamic> readyPayload) {
+void requireStagingScheduleContract(
+  Map<String, dynamic> readyPayload, {
+  bool requireSchedulePreview = true,
+}) {
   final contract = readyPayload['resultContractVersion'];
   final preview = readyPayload['schedulePreviewVersion'];
+  if (!requireSchedulePreview &&
+      contract == 2 &&
+      contract is int &&
+      !readyPayload.containsKey('schedulePreviewVersion')) {
+    return;
+  }
   if (contract is! int || contract != 3 || preview is! int || preview != 1) {
     throw const ProductionChatFailure(
       'production_schedule_contract_unavailable',

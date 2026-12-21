@@ -119,6 +119,15 @@ void main() {
         'resultContractVersion': 3,
         'schedulePreviewVersion': 1,
       });
+      requireStagingScheduleContract({
+        'resultContractVersion': 2,
+      }, requireSchedulePreview: false);
+      expect(
+        () => requireStagingScheduleContract({
+          'resultContractVersion': 2.0,
+        }, requireSchedulePreview: false),
+        throwsA(isA<ProductionChatFailure>()),
+      );
       for (final advertised in <Map<String, dynamic>>[
         {'resultContractVersion': 2, 'schedulePreviewVersion': 1},
         {'resultContractVersion': 3},

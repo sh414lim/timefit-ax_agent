@@ -335,6 +335,8 @@ void main() {
       String? web,
       bool localQa = false,
       bool directory = false,
+      bool useProductionAuthForStaging = false,
+      bool stagingChatOnly = false,
       ProductionChatModelProvider provider =
           ProductionChatModelProvider.openAiApi,
     }) => AuthenticatedChatConfiguration(
@@ -344,6 +346,8 @@ void main() {
       publishableKey: 'sb_publishable_synthetic_public_fixture',
       localQa: localQa,
       useDirectory: directory,
+      useProductionAuthForStaging: useProductionAuthForStaging,
+      stagingChatOnly: stagingChatOnly,
       modelProvider: provider,
       scheduleWebOrigin: web == null ? null : Uri.parse(web),
     );
@@ -371,9 +375,46 @@ void main() {
         ).isolatedStorageNamespace,
       ),
     );
+    const productionAuth = 'https://xzcvgxnhospcedeebnsf.supabase.co';
+    final sharedAuth = configure(
+      auth: productionAuth,
+      web: stagingWeb,
+      useProductionAuthForStaging: true,
+    );
+    expect(sharedAuth.supabaseOrigin, Uri.parse(productionAuth));
+    expect(sharedAuth.isolatedStorageNamespace, isNotNull);
+    expect(
+      sharedAuth.isolatedStorageNamespace,
+      isNot(approved.isolatedStorageNamespace),
+    );
+    expect(
+      configure(
+        auth: productionAuth,
+        useProductionAuthForStaging: true,
+        stagingChatOnly: true,
+      ).stagingChatOnly,
+      isTrue,
+    );
 
     for (final rejected in [
-      () => configure(auth: 'https://xzcvgxnhospcedeebnsf.supabase.co'),
+      () => configure(auth: productionAuth),
+      () => configure(useProductionAuthForStaging: true),
+      () => configure(web: stagingWeb, stagingChatOnly: true),
+      () => configure(
+        auth: productionAuth,
+        web: 'https://timefit-omega.vercel.app',
+        useProductionAuthForStaging: true,
+      ),
+      () => configure(
+        auth: productionAuth,
+        directory: true,
+        useProductionAuthForStaging: true,
+      ),
+      () => configure(
+        environment: AppEnvironment.dev,
+        auth: productionAuth,
+        useProductionAuthForStaging: true,
+      ),
       () => configure(chat: 'https://timefit-omega.vercel.app'),
       () => configure(web: 'https://timefit-omega.vercel.app'),
       () => configure(web: 'https://username@schedule.qa.example.test'),
