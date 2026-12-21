@@ -4,16 +4,23 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../src/app_environment.dart';
+import '../domain/https_origin.dart';
+import '../domain/schedule_preview.dart';
 import '../infrastructure/production_chat_transport.dart';
+
+const _productionAuthHost = 'xzcvgxnhospcedeebnsf.supabase.co';
 
 final class AuthenticatedChatConfiguration {
   AuthenticatedChatConfiguration({
     required this.supabaseOrigin,
     required this.publishableKey,
     required this.chatOrigin,
+    this.environment = AppEnvironment.dev,
     this.useDirectory = false,
     this.localQa = false,
     this.modelProvider = ProductionChatModelProvider.openAiApi,
+    this.scheduleWebOrigin,
   }) {
     if (!publishableKey.startsWith('sb_publishable_') ||
         publishableKey.length < 30 ||
@@ -22,15 +29,31 @@ final class AuthenticatedChatConfiguration {
       throw const FormatException('authenticated_chat_configuration_invalid');
     }
     if (localQa) {
-      if (!kDebugMode ||
+      if (environment != AppEnvironment.dev ||
+          !kDebugMode ||
           useDirectory ||
+          scheduleWebOrigin != null ||
           !isLocalChatOrigin(supabaseOrigin) ||
           !isLocalChatOrigin(chatOrigin)) {
         throw const FormatException('authenticated_chat_local_qa_invalid');
       }
-    } else if (modelProvider != ProductionChatModelProvider.openAiApi ||
-        supabaseOrigin.toString() !=
-            'https://xzcvgxnhospcedeebnsf.supabase.co' ||
+      return;
+    }
+    if (environment == AppEnvironment.staging) {
+      if (useDirectory ||
+          modelProvider != ProductionChatModelProvider.openAiApi ||
+          !_isStagingOrigin(supabaseOrigin) ||
+          !_isStagingOrigin(chatOrigin) ||
+          (scheduleWebOrigin != null &&
+              !_isStagingOrigin(scheduleWebOrigin!))) {
+        throw const FormatException('authenticated_chat_staging_invalid');
+      }
+      return;
+    }
+    if (environment != AppEnvironment.dev ||
+        scheduleWebOrigin != null ||
+        modelProvider != ProductionChatModelProvider.openAiApi ||
+        supabaseOrigin.toString() != 'https://$_productionAuthHost' ||
         chatOrigin.scheme != 'https' ||
         chatOrigin.host.isEmpty ||
         chatOrigin.userInfo.isNotEmpty ||
@@ -42,37 +65,56 @@ final class AuthenticatedChatConfiguration {
     }
   }
 
-  factory AuthenticatedChatConfiguration.fromEnvironment() =>
-      AuthenticatedChatConfiguration(
-        supabaseOrigin: Uri.parse(
-          const String.fromEnvironment('TIMEFIT_SUPABASE_URL'),
-        ),
-        publishableKey: const String.fromEnvironment(
-          'TIMEFIT_SUPABASE_PUBLISHABLE_KEY',
-        ),
-        chatOrigin: Uri.parse(
-          const String.fromEnvironment('TIMEFIT_AX_CHAT_ORIGIN'),
-        ),
-        useDirectory: const bool.fromEnvironment('TIMEFIT_AX_USE_DIRECTORY'),
-        localQa: const bool.fromEnvironment('TIMEFIT_AX_LOCAL_QA'),
-        modelProvider: switch (const String.fromEnvironment(
-          'TIMEFIT_AX_MODEL_PROVIDER',
-          defaultValue: 'openai-api',
-        )) {
-          'openai-api' => ProductionChatModelProvider.openAiApi,
-          'delegated-sdk' => ProductionChatModelProvider.delegatedSdk,
-          _ => throw const FormatException(
-            'authenticated_chat_provider_invalid',
-          ),
-        },
-      );
+  factory AuthenticatedChatConfiguration.fromEnvironment(
+    AppEnvironment environment,
+  ) {
+    const webOrigin = String.fromEnvironment('TIMEFIT_AX_SAAS_ORIGIN');
+    return AuthenticatedChatConfiguration(
+      environment: environment,
+      supabaseOrigin: Uri.parse(
+        const String.fromEnvironment('TIMEFIT_SUPABASE_URL'),
+      ),
+      publishableKey: const String.fromEnvironment(
+        'TIMEFIT_SUPABASE_PUBLISHABLE_KEY',
+      ),
+      chatOrigin: Uri.parse(
+        const String.fromEnvironment('TIMEFIT_AX_CHAT_ORIGIN'),
+      ),
+      useDirectory: const bool.fromEnvironment('TIMEFIT_AX_USE_DIRECTORY'),
+      localQa: const bool.fromEnvironment('TIMEFIT_AX_LOCAL_QA'),
+      scheduleWebOrigin:
+          environment == AppEnvironment.staging && webOrigin.isNotEmpty
+          ? Uri.parse(webOrigin)
+          : null,
+      modelProvider: switch (const String.fromEnvironment(
+        'TIMEFIT_AX_MODEL_PROVIDER',
+        defaultValue: 'openai-api',
+      )) {
+        'openai-api' => ProductionChatModelProvider.openAiApi,
+        'delegated-sdk' => ProductionChatModelProvider.delegatedSdk,
+        _ => throw const FormatException('authenticated_chat_provider_invalid'),
+      },
+    );
+  }
 
+  static bool _isStagingOrigin(Uri origin) =>
+      isNamedHttpsOrigin(origin) &&
+      origin.host != _productionAuthHost &&
+      origin.host != timeFitProductionWebHost;
+
+  final AppEnvironment environment;
   final Uri supabaseOrigin;
   final String publishableKey;
   final Uri chatOrigin;
   final bool useDirectory;
   final bool localQa;
   final ProductionChatModelProvider modelProvider;
+  final Uri? scheduleWebOrigin;
+
+  String? get isolatedStorageNamespace =>
+      localQa || environment == AppEnvironment.staging
+      ? chatNamespaceDigest('$supabaseOrigin|$chatOrigin')
+      : null;
 }
 
 final class AuthenticatedChatFailure implements Exception {

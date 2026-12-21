@@ -15,10 +15,11 @@ void runTimeFitBootstrap(AppEnvironment environment) {
   }
 
   if (const bool.fromEnvironment('TIMEFIT_AX_AUTHENTICATED_CHAT')) {
-    if (!kDebugMode || environment != AppEnvironment.dev) {
+    if (environment != AppEnvironment.staging &&
+        (environment != AppEnvironment.dev || !kDebugMode)) {
       throw StateError('authenticated_chat_debug_opt_in_required');
     }
-    unawaited(runAuthenticatedChatApp());
+    unawaited(runAuthenticatedChatApp(environment));
     return;
   }
 

@@ -23,6 +23,6 @@ bash scripts/run_ax_design_simulator.sh
 ## 운영 제출 전 남은 작업
 
 1. **스토어 대상과 서명 확정.** 기존 DevGym 레코드 재사용 계획에 따라 [REL-001 접근 확인](rel-001/production-access-matrix.md)과 [릴리스 승인 절차](145-timefit-native-app-repository-migration-plan-2026-10-16.md)를 완료한다. 실제 앱 ID와 서명 연속성, 스토어의 다음 버전·빌드 번호를 확정한 뒤 운영 앱 구성을 추가한다. iOS 제출 빌드는 Xcode 26과 iOS 26 SDK 이상을 사용한다. [Apple SDK 요구사항](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a/)
-2. **운영 로그인과 채팅 진입 연결.** 현재 실제 계정과 AX 서버를 쓰는 화면은 `dev --debug`에 한정된다. 운영 후보는 승인된 HTTPS/WSS와 전용 인증 설정으로 로그인, 조직 권한, 실제 모델 응답, 앱 재시작 후 복원과 중복 요청 방지까지 통과해야 한다. 앱은 계정·토큰·근무표 원본을 자체 권한으로 조회하지 않으며 서버의 검증과 결과를 사용한다.
+2. **인증 채팅 검수.** 별도 QA Auth와 검증된 AX 주소를 지정하면 스테이징 Release에서도 로그인과 인증 채팅에 진입한다. 실제 QA 기기에서 티켓·WSS, 근무표, 일반 질문, 앱 재시작 후 복원과 중복 방지를 검수한다. 운영 인증과 스토어 구성에는 별도 배포 승인이 필요하다. [인증 채팅 검수 설정](authenticated-external-chat-acceptance.md)
 3. **계정과 개인정보.** 실제 회원가입을 제공하는 제출본에는 앱 안에서 계정 삭제를 시작할 수 있는 경로가 필요하다. Google Play에 제출할 삭제 요청 웹 주소와 개인정보 처리방침, 데이터 공개 항목도 검증한다. [Apple 계정 삭제 안내](https://developer.apple.com/support/offering-account-deletion-in-your-app/) · [Google Play 계정 삭제 요구사항](https://support.google.com/googleplay/android-developer/answer/13327111)
 4. **설치 후보 검수.** 승인된 iOS·Android 내부 테스트용 서명 빌드에서 같은 근무표 카드를 각각 세 번 열고 브라우저 복귀 직후의 권한과 표시를 확인한다. 영수증 업로드가 포함된 경로는 승인된 테스트 사업장의 합성 자료로 검수한다. 운영 배포·스토어 제출·서버 트래픽 전환은 검수와 승인 이후에 진행한다.

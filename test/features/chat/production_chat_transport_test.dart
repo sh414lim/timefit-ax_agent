@@ -113,6 +113,36 @@ void main() {
   });
 
   test(
+    'staging must advertise the schedule contract before sending a command',
+    () {
+      requireStagingScheduleContract({
+        'resultContractVersion': 3,
+        'schedulePreviewVersion': 1,
+      });
+      for (final advertised in <Map<String, dynamic>>[
+        {'resultContractVersion': 2, 'schedulePreviewVersion': 1},
+        {'resultContractVersion': 3},
+        {'resultContractVersion': 3, 'schedulePreviewVersion': 2},
+        {'resultContractVersion': 3, 'schedulePreviewVersion': 1.0},
+        {'resultContractVersion': 3.0, 'schedulePreviewVersion': 1},
+      ]) {
+        expect(
+          () => requireStagingScheduleContract(advertised),
+          throwsA(
+            isA<ProductionChatFailure>()
+                .having(
+                  (e) => e.code,
+                  'code',
+                  'production_schedule_contract_unavailable',
+                )
+                .having((e) => e.commandSent, 'commandSent', false),
+          ),
+        );
+      }
+    },
+  );
+
+  test(
     'production JSON rejects duplicate keys, excessive depth and nonfinite numbers',
     () {
       for (final raw in <String>[

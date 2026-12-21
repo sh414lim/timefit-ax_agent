@@ -221,6 +221,8 @@ final class ProductionChatTransport
     required Set<String> allowedHosts,
     required this.accessToken,
     this.modelProvider = ProductionChatModelProvider.openAiApi,
+    this.staging = false,
+    this.scheduleWebOrigin,
     HttpClient Function()? clientFactory,
   }) : _clientFactory = clientFactory ?? HttpClient.new {
     if (!_isHttpsChatOrigin(origin) ||
@@ -234,6 +236,8 @@ final class ProductionChatTransport
   final Uri origin;
   final Future<String?> Function() accessToken;
   final ProductionChatModelProvider modelProvider;
+  final bool staging;
+  final Uri? scheduleWebOrigin;
   final HttpClient Function() _clientFactory;
 
   @override
@@ -379,6 +383,7 @@ final class ProductionChatTransport
       }
       requireProductionAuthorityRevision(scope, readyPayload);
       requireProductionModelProvider(modelProvider, readyPayload);
+      if (staging) requireStagingScheduleContract(readyPayload);
       final advertised = readyPayload['resultContractVersion'];
       final version = advertised is int && (advertised == 2 || advertised == 3)
           ? advertised
@@ -432,6 +437,8 @@ final class ProductionChatTransport
             preview: preview == null
                 ? null
                 : SchedulePreview.decode(preview, scope.tenantId),
+            detailOrigin: scheduleWebOrigin,
+            webDetailEnabled: !staging || scheduleWebOrigin != null,
           );
         }
         if (body == null) {
@@ -507,6 +514,16 @@ void requireProductionModelProvider(
 ) {
   if (readyPayload['modelProvider'] != expected.wireName) {
     throw const ProductionChatFailure(productionModelProviderMismatch);
+  }
+}
+
+void requireStagingScheduleContract(Map<String, dynamic> readyPayload) {
+  final contract = readyPayload['resultContractVersion'];
+  final preview = readyPayload['schedulePreviewVersion'];
+  if (contract is! int || contract != 3 || preview is! int || preview != 1) {
+    throw const ProductionChatFailure(
+      'production_schedule_contract_unavailable',
+    );
   }
 }
 

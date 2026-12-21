@@ -16,6 +16,7 @@ import 'package:timefit_native/features/chat/authenticated/authenticated_chat_co
 import 'package:timefit_native/features/chat/authenticated/authenticated_chat_store.dart';
 import 'package:timefit_native/features/chat/domain/schedule_preview.dart';
 import 'package:timefit_native/features/chat/infrastructure/production_chat_transport.dart';
+import 'package:timefit_native/src/app_environment.dart';
 
 const subject = '11111111-1111-4111-8111-111111111111';
 const sid = '22222222-2222-4222-8222-222222222222';
@@ -324,6 +325,73 @@ void main() {
       ),
       throwsFormatException,
     );
+  });
+
+  test('staging activation binds only to explicitly configured QA origins', () {
+    AuthenticatedChatConfiguration configure({
+      AppEnvironment environment = AppEnvironment.staging,
+      String auth = 'https://auth.qa.example.test',
+      String chat = 'https://ax.qa.example.test',
+      String? web,
+      bool localQa = false,
+      bool directory = false,
+      ProductionChatModelProvider provider =
+          ProductionChatModelProvider.openAiApi,
+    }) => AuthenticatedChatConfiguration(
+      environment: environment,
+      supabaseOrigin: Uri.parse(auth),
+      chatOrigin: Uri.parse(chat),
+      publishableKey: 'sb_publishable_synthetic_public_fixture',
+      localQa: localQa,
+      useDirectory: directory,
+      modelProvider: provider,
+      scheduleWebOrigin: web == null ? null : Uri.parse(web),
+    );
+
+    const stagingWeb = 'https://schedule.qa.example.test';
+    final approved = configure(web: stagingWeb);
+    expect(approved.scheduleWebOrigin, Uri.parse(stagingWeb));
+    expect(
+      approved.isolatedStorageNamespace,
+      configure().isolatedStorageNamespace,
+    );
+    expect(
+      approved.isolatedStorageNamespace,
+      isNot(
+        configure(
+          chat: 'https://next-ax.qa.example.test',
+        ).isolatedStorageNamespace,
+      ),
+    );
+    expect(
+      approved.isolatedStorageNamespace,
+      isNot(
+        configure(
+          auth: 'https://next-auth.qa.example.test',
+        ).isolatedStorageNamespace,
+      ),
+    );
+
+    for (final rejected in [
+      () => configure(auth: 'https://xzcvgxnhospcedeebnsf.supabase.co'),
+      () => configure(chat: 'https://timefit-omega.vercel.app'),
+      () => configure(web: 'https://timefit-omega.vercel.app'),
+      () => configure(web: 'https://username@schedule.qa.example.test'),
+      () => configure(chat: 'https://ax.qa.example.test/v1'),
+      () => configure(chat: 'https://ax.qa.example.test:8443'),
+      () => configure(chat: 'https://127.0.0.1'),
+      () => configure(auth: 'http://auth.qa.example.test'),
+      () => configure(directory: true),
+      () => configure(
+        localQa: true,
+        auth: 'https://127.0.0.1:8443',
+        chat: 'https://127.0.0.1:8444',
+      ),
+      () => configure(provider: ProductionChatModelProvider.delegatedSdk),
+      () => configure(environment: AppEnvironment.production),
+    ]) {
+      expect(rejected, throwsFormatException);
+    }
   });
 
   test(

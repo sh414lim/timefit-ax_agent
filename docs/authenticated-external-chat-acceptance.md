@@ -2,8 +2,9 @@
 
 This composition connects the existing ChatScreen, session coordinator, Drift
 repository, Outbox worker and production HTTPS/WSS adapter. The default app and
-production bootstrap guard remain unchanged. It is restricted to explicit dev
-debug opt-in, using the normal `lib/main.dart` entrypoint.
+production bootstrap guard remain in effect. Authentication can be enabled in
+the dev debug app or in a dedicated staging build, including staging Release.
+Both require an explicit build opt-in.
 
 Provide an untracked JSON file with `TIMEFIT_AX_AUTHENTICATED_CHAT=true`,
 `TIMEFIT_SUPABASE_URL`, `TIMEFIT_SUPABASE_PUBLISHABLE_KEY` and
@@ -14,6 +15,42 @@ this file. Server secrets, tokens and passwords never belong in Dart defines.
 flutter run --debug --flavor dev --target lib/main.dart \
   --dart-define-from-file=<private-client-config.json> --device-id=<owned-simulator>
 ```
+
+## Authenticated staging Release
+
+Use the `staging` flavor and `lib/main_staging.dart` for the internal iOS and
+Android distribution candidate. Supply a private, untracked client configuration
+with the following settings.
+
+| Key | Staging value |
+| --- | --- |
+| `TIMEFIT_AX_AUTHENTICATED_CHAT` | `true` |
+| `TIMEFIT_SUPABASE_URL` and `TIMEFIT_SUPABASE_PUBLISHABLE_KEY` | The isolated QA Auth project and its publishable client key |
+| `TIMEFIT_AX_CHAT_ORIGIN` | Verified QA AX HTTPS origin, with no port override, path, query or fragment |
+| `TIMEFIT_AX_MODEL_PROVIDER` | `openai-api` |
+| `TIMEFIT_AX_LOCAL_QA` / `TIMEFIT_AX_USE_DIRECTORY` | `false` |
+| `TIMEFIT_AX_SAAS_ORIGIN` | Optional verified QA TimeFit web origin for external schedule details |
+
+```sh
+flutter build appbundle --release --flavor staging --target lib/main_staging.dart \
+  --dart-define-from-file=<qa-client-config.json>
+flutter build ios --release --no-codesign --flavor staging --target lib/main_staging.dart \
+  --dart-define-from-file=<qa-client-config.json>
+```
+
+Use the validated QA proxy address when the server operator hands it over.
+For staging the app pins Auth requests to the configured HTTPS origin, uses the
+system certificate trust, and keeps credentials and chat storage in a namespace
+derived from the two QA origins. Start with a fresh test account for a new QA
+namespace. Staging keeps the authorized schedule card visible when the QA
+website is unavailable and omits the browser action until its QA URL is
+configured. The staging WSS handshake requires `openai-api`,
+`resultContractVersion=3`, and `schedulePreviewVersion=1` before sending a
+command. Supabase credentials for the server, model keys, and the schedule DSN
+belong in the server's private configuration.
+
+The unsigned iOS build checks compilation. TestFlight and Play distribution
+require the approved signing identities and store records.
 
 The user signs in directly. The SDK persists its own auth session. `getUser`
 verifies the subject; a JWT session binding only fences local resources. The
@@ -58,17 +95,15 @@ that finished while the app was in the background.
 - Register the endpoint and enable periodic signed refresh only after the real
   acceptance evidence is complete. TLS/readiness alone is insufficient.
 
-This change edits no existing chat/home UI files, production identity/signing,
-container entrypoint, operational secrets or database schema. It is not a
-production mobile release.
+## Endpoint changes
 
-After real acceptance and endpoint registration, the operator may explicitly
-enable `TIMEFIT_AX_USE_DIRECTORY=true`. This uses the authenticated gateway's
-exact directory v1 contract and discovers the current HTTPS origin for each
-exchange. Unavailable/expired/malformed records or auth failures have no static
-fallback. The server authority pin and original request IDs remain unchanged
-across a URL rotation. The current pre-registration acceptance build keeps
-directory mode disabled; this does not activate a production mobile release.
+Use a fixed, verified HTTPS origin for staging. A staging origin change requires
+a new candidate build. The existing dev debug composition for the production
+Auth project can opt into `TIMEFIT_AX_USE_DIRECTORY=true` after acceptance and
+registration. It resolves the origin through the authenticated production
+gateway for each exchange. An expired, unavailable, or malformed record fails
+closed. The original request ID and authority pin survive resolution changes.
+Staging rejects the production directory setting.
 
 ## Isolated local SDK acceptance
 
@@ -95,8 +130,7 @@ Pass the same Base64 DER value on all runtimes. The app registers DER with
 the native iOS trust backend and uses the equivalent single PEM certificate
 when the runtime requires PEM. Only the supplied certificate is trusted.
 
-The local QA profile is debug-only and disallows directory discovery. The
-default profile and directory still expect `openai-api`. Use an approved
-project-key QA connection with `openai-api` if one is provisioned. The app
+The loopback QA profile uses dev debug with a direct address. The hosted
+staging profile and the production directory client expect `openai-api`. The app
 checks the advertised provider before sending any chat frame. A mismatch
 pauses automatic retries and preserves any existing dispatch checkpoint.
