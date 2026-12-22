@@ -1,0 +1,65 @@
+name: TimeFit AX Xcode 26 archive check
+
+on:
+  push:
+    branches:
+      - codex/timefit-ax-xcode26-compatibility-20261222
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      FLUTTER_VERSION: "3.38.5"
+      FLUTTER_SOURCE_SHA: f6ff1529fd6d8af5f706051d9251ac9231c83407
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Verify Apple toolchain
+        shell: bash
+        run: |
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcodebuild -version | grep -Fx 'Xcode 26.3'
+          xcrun --sdk iphoneos --show-sdk-version | grep -E '^26([.]|$)'
+          pod --version
+
+      - name: Install pinned Flutter source
+        shell: bash
+        run: |
+          git clone --depth 1 --single-branch --branch "$FLUTTER_VERSION" \
+            https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "$FLUTTER_SOURCE_SHA"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Compile the staging app archive
+        shell: bash
+        run: |
+          flutter config --no-analytics
+          flutter --version
+          app_version=5
+          flutter build ipa --release --no-codesign --flavor staging \
+            --target lib/main_staging.dart --build-number "$app_version"
+
+      - name: Record the verified archive metadata
+        shell: bash
+        run: |
+          archive_info="build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app/Info.plist"
+          test -f "$archive_info"
+          sdk=$(/usr/libexec/PlistBuddy -c 'Print DTSDKName' "$archive_info")
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$archive_info")
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$archive_info")
+          number=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$archive_info")
+          [[ "$sdk" == iphoneos26.* ]]
+          [[ "$bundle" == dev.timefit.bootstrap.timefitNative.staging ]]
+          [[ "$number" == 5 ]]
+          echo "Compiled $bundle $version ($number) with $sdk. Code signing and distribution were disabled."
