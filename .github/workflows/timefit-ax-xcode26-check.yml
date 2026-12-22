@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   archive:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 30
     env:
       FLUTTER_VERSION: "3.38.5"
