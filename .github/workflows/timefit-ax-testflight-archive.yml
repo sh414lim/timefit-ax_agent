@@ -1,0 +1,115 @@
+name: TimeFit AX iOS TestFlight archive preparation
+
+on:
+  push:
+    branches:
+      - codex/timefit-ax-testflight-archive-20261223
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env:
+      FLUTTER_VERSION: "3.38.5"
+      FLUTTER_SOURCE_SHA: f6ff1529fd6d8af5f706051d9251ac9231c83407
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      TESTFLIGHT_BUNDLE: com.leofitTech.devmanager.admin.devManager.v1
+      TESTFLIGHT_VERSION: "1.0.2"
+      TESTFLIGHT_BUILD: "1784618058"
+    steps:
+      - name: Check out the AX source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Verify Xcode 26 and the archive transport
+        shell: bash
+        run: |
+          xcodebuild -version | grep -Fx 'Xcode 26.3'
+          xcrun --sdk iphoneos --show-sdk-version | grep -E '^26([.]|$)'
+          transfer_openssl="$(brew --prefix openssl@3)/bin/openssl"
+          test -x "$transfer_openssl"
+          "$transfer_openssl" version
+          echo "TRANSFER_OPENSSL=$transfer_openssl" >> "$GITHUB_ENV"
+
+      - name: Install pinned Flutter source
+        shell: bash
+        run: |
+          git clone --depth 1 --single-branch --branch "$FLUTTER_VERSION" \
+            https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "$FLUTTER_SOURCE_SHA"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Compile the TimeFit internal test archive
+        shell: bash
+        env:
+          CI_CLIENT_DEFINES: ${{ secrets.CODEX_TFAX_TESTFLIGHT_DEFINES_20261223 }}
+        run: |
+          umask 077
+          defines="$RUNNER_TEMP/timefit-client-defines.json"
+          trap 'rm -f "$defines"' EXIT
+          test -n "$CI_CLIENT_DEFINES"
+          printf '%s' "$CI_CLIENT_DEFINES" > "$defines"
+          unset CI_CLIENT_DEFINES
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          project = Path("ios/Runner.xcodeproj/project.pbxproj")
+          source = project.read_text()
+          original = "PRODUCT_BUNDLE_IDENTIFIER = dev.timefit.bootstrap.timefitNative.staging;"
+          display = 'TIMEFIT_DISPLAY_NAME = "TimeFit Staging";'
+          if source.count(original) != 3 or display not in source:
+              raise SystemExit("Unexpected staging project configuration")
+          source = source.replace(original, "PRODUCT_BUNDLE_IDENTIFIER = " + os.environ["TESTFLIGHT_BUNDLE"] + ";")
+          project.write_text(source.replace(display, 'TIMEFIT_DISPLAY_NAME = "TimeFit AX";'))
+          PY
+          flutter config --no-analytics
+          build_log="$RUNNER_TEMP/timefit-build.log"
+          if ! flutter build ipa --release --no-codesign --flavor staging --target lib/main_staging.dart \
+            --build-name "$TESTFLIGHT_VERSION" --build-number "$TESTFLIGHT_BUILD" \
+            --dart-define-from-file="$defines" > "$build_log" 2>&1; then
+            grep -E -m 20 'Error \(Xcode\)|error:|Could not build|No space left' "$build_log" \
+              | grep -Ev 'DART_DEFINES|TIMEFIT_|https?://' || true
+            exit 1
+          fi
+          grep -E 'Xcode archive done|Built build/ios/archive' "$build_log"
+
+      - name: Verify and encrypt the archive for the developer Mac
+        shell: bash
+        env:
+          CI_ARCHIVE_RECIPIENT: ${{ secrets.CODEX_TFAX_ARCHIVE_RECIPIENT_20261223 }}
+        run: |
+          umask 077
+          test -n "$CI_ARCHIVE_RECIPIENT"
+          archive="build/ios/archive/Runner.xcarchive"
+          manifest="$archive/Products/Applications/Runner.app/Info.plist"
+          sdk=$(/usr/libexec/PlistBuddy -c 'Print DTSDKName' "$manifest")
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$manifest")
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$manifest")
+          build=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$manifest")
+          [[ "$sdk" == iphoneos26.* ]]
+          [[ "$bundle" == "$TESTFLIGHT_BUNDLE" && "$version" == "$TESTFLIGHT_VERSION" && "$build" == "$TESTFLIGHT_BUILD" ]]
+          echo "Archive metadata verified for $bundle $version ($build), $sdk"
+          recipient="$RUNNER_TEMP/timefit-archive-recipient.pem"
+          compressed="$RUNNER_TEMP/timefit-archive.zip"
+          trap 'rm -f "$recipient" "$compressed"' EXIT
+          printf '%s' "$CI_ARCHIVE_RECIPIENT" > "$recipient"
+          unset CI_ARCHIVE_RECIPIENT
+          ditto -c -k --sequesterRsrc --keepParent "$archive" "$compressed"
+          "$TRANSFER_OPENSSL" cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in "$compressed" -out "$RUNNER_TEMP/timefit-archive.cms" "$recipient"
+          shasum -a 256 "$RUNNER_TEMP/timefit-archive.cms"
+
+      - name: Make the encrypted archive available for signing
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: timefit-ax-testflight-encrypted-archive
+          path: ${{ runner.temp }}/timefit-archive.cms
+          if-no-files-found: error
+          retention-days: 1
