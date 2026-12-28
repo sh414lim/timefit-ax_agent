@@ -3,7 +3,7 @@ name: TimeFit AX iOS TestFlight archive preparation
 on:
   push:
     branches:
-      - codex/timefit-ax-testflight-archive-20261223
+      - codex/timefit-ax-mobile-icon-release-20261228
 
 permissions:
   contents: read
@@ -19,8 +19,8 @@ jobs:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
       TESTFLIGHT_BUNDLE: com.leofitTech.devmanager.admin.devManager.v1
-      TESTFLIGHT_VERSION: "1.0.2"
-      TESTFLIGHT_BUILD: "1784618058"
+      TESTFLIGHT_VERSION: "1.0.4"
+      TESTFLIGHT_BUILD: "1784618060"
     steps:
       - name: Check out the AX source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -48,7 +48,7 @@ jobs:
       - name: Compile the TimeFit internal test archive
         shell: bash
         env:
-          CI_CLIENT_DEFINES: ${{ secrets.CODEX_TFAX_TESTFLIGHT_DEFINES_20261223 }}
+          CI_CLIENT_DEFINES: ${{ secrets.CODEX_TFAX_TESTFLIGHT_DEFINES_20261228 }}
         run: |
           umask 077
           defines="$RUNNER_TEMP/timefit-client-defines.json"
@@ -83,7 +83,7 @@ jobs:
       - name: Verify and encrypt the archive for the developer Mac
         shell: bash
         env:
-          CI_ARCHIVE_RECIPIENT: ${{ secrets.CODEX_TFAX_ARCHIVE_RECIPIENT_20261223 }}
+          CI_ARCHIVE_RECIPIENT: ${{ secrets.CODEX_TFAX_ARCHIVE_RECIPIENT_20261228 }}
         run: |
           umask 077
           test -n "$CI_ARCHIVE_RECIPIENT"
@@ -93,8 +93,11 @@ jobs:
           bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$manifest")
           version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$manifest")
           build=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$manifest")
+          photo_purpose=$(/usr/libexec/PlistBuddy -c 'Print NSPhotoLibraryUsageDescription' "$manifest")
           [[ "$sdk" == iphoneos26.* ]]
           [[ "$bundle" == "$TESTFLIGHT_BUNDLE" && "$version" == "$TESTFLIGHT_VERSION" && "$build" == "$TESTFLIGHT_BUILD" ]]
+          [[ -n "$photo_purpose" ]]
+          [[ -s "$archive/Products/Applications/Runner.app/Assets.car" ]]
           echo "Archive metadata verified for $bundle $version ($build), $sdk"
           recipient="$RUNNER_TEMP/timefit-archive-recipient.pem"
           compressed="$RUNNER_TEMP/timefit-archive.zip"
