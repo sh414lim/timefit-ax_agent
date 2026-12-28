@@ -58,6 +58,7 @@ class _AuthenticatedChatWorkspaceState
             conversationId: resources.grant.scope.conversationId,
             composerController: resources.composer,
             connectionController: resources.connection,
+            activeDispatch: resources.activeDispatch,
             onOpenGrounding: resources.openGrounding,
             onBack: () => Navigator.of(roomContext).pop(),
             axBranding: true,

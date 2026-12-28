@@ -35,9 +35,15 @@ final class MessageRepositoryImpl implements MessageRepository {
       groundingRequestId: grounded ? row.bodyText : null,
       requestStatus: switch (errorCode) {
         'production_message_invalid' => ChatRequestStatus.inputRejected,
+        'production_transport_unavailable' =>
+          ChatRequestStatus.deliveryDeferred,
         'production_response_pending' => ChatRequestStatus.responsePending,
         'production_provider_rejected' => ChatRequestStatus.providerRejected,
-        'production_dispatch_unknown' => ChatRequestStatus.dispatchUnknown,
+        'production_dispatch_unknown' ||
+        'production_dispatch_started' ||
+        'production_outcome_unknown' ||
+        'production_model_provider_mismatch_after_dispatch' =>
+          ChatRequestStatus.dispatchUnknown,
         _ => null,
       },
     );

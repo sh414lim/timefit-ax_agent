@@ -8,12 +8,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:timefit_native/app/theme/app_theme.dart';
 import 'package:timefit_native/core/database/app_database.dart';
 import 'package:timefit_native/core/database/daos/message_dao.dart';
+import 'package:timefit_native/features/chat/application/chat_connection_controller.dart';
 import 'package:timefit_native/features/chat/application/history_controller.dart';
 import 'package:timefit_native/features/chat/application/send_message.dart';
 import 'package:timefit_native/features/chat/data/drift_history_page_store.dart';
 import 'package:timefit_native/features/chat/data/message_repository_impl.dart';
 import 'package:timefit_native/features/chat/domain/chat_message.dart';
 import 'package:timefit_native/features/chat/presentation/chat_screen.dart';
+import 'package:timefit_native/features/chat/presentation/widgets/ax_reply_progress.dart';
+import 'package:timefit_native/features/chat/presentation/widgets/grounding_result.dart';
 import 'package:timefit_native/features/chat/presentation/widgets/message_bubble.dart';
 import 'package:timefit_native/features/chat/presentation/widgets/message_list.dart';
 import 'package:timefit_native/features/home/presentation/widgets/timefit_loading_mark.dart';
@@ -88,6 +91,125 @@ void main() {
     ]);
     expect(find.text('서버 확정'), findsOneWidget);
     expect(find.text('로컬 전송 중'), findsNothing);
+  });
+
+  testWidgets('authenticated reply preparation follows the original request', (
+    tester,
+  ) async {
+    final messages = StreamController<List<ChatMessage>>(sync: true);
+    final active = ValueNotifier<String?>(null);
+    final connection = ChatConnectionController(onRetry: () async {});
+    final semantics = tester.ensureSemantics();
+    addTearDown(messages.close);
+    addTearDown(active.dispose);
+    addTearDown(connection.dispose);
+    const requestId = 'original-request';
+    final advance = find.byType(AxPreparingReply);
+    final status = find.bySemanticsLabel('AX가 답변을 준비 중입니다');
+
+    ChatMessage request({
+      ChatRequestStatus? status,
+      MessageDeliveryState delivery = MessageDeliveryState.pending,
+      int? sequence,
+    }) => ChatMessage(
+      clientMessageId: requestId,
+      sequence: sequence,
+      body: '질문',
+      displayedAt: _baseTime,
+      isMine: true,
+      deliveryState: delivery,
+      requestStatus: status,
+    );
+
+    Future<void> showScreen({required bool reduceMotion}) => tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(disableAnimations: reduceMotion),
+          child: ChatScreen(
+            title: '테스트 사업장',
+            messages: messages.stream,
+            hologram: true,
+            axBranding: true,
+            connectionController: connection,
+            activeDispatch: active,
+          ),
+        ),
+      ),
+    );
+    List<double> dots() => tester
+        .widgetList<Opacity>(
+          find.descendant(of: advance, matching: find.byType(Opacity)),
+        )
+        .map((dot) => dot.opacity)
+        .toList();
+
+    try {
+      await showScreen(reduceMotion: false);
+      messages.add([request()]);
+      await tester.pump();
+      expect(advance, findsOneWidget);
+      expect(status, findsOneWidget);
+      expect(find.text('전송 대기 중'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('답변 준비 중')).dx,
+        lessThan(tester.getTopLeft(find.text('질문')).dx),
+      );
+      final movingDots = dots();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(dots(), isNot(movingDots));
+
+      // The durable marker and active transport refer to the same bubble.
+      final element = tester.element(advance);
+      active.value = requestId;
+      messages.add([request(status: ChatRequestStatus.dispatchUnknown)]);
+      await tester.pump();
+      expect(tester.element(advance), same(element));
+      active.value = null;
+      final accepted = request(
+        status: ChatRequestStatus.responsePending,
+        delivery: MessageDeliveryState.sent,
+        sequence: 1,
+      );
+      messages.add([accepted]);
+      await tester.pump();
+      expect(tester.element(advance), same(element));
+      expect(status, findsOneWidget);
+      await showScreen(reduceMotion: true);
+      final stillDots = dots();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(dots(), stillDots);
+
+      final grounded = ChatMessage(
+        clientMessageId: 'grounded-reply',
+        sequence: 2,
+        body: '',
+        displayedAt: _baseTime,
+        isMine: false,
+        deliveryState: MessageDeliveryState.sent,
+        groundingRequestId: requestId,
+      );
+      messages.add([accepted, grounded]);
+      await tester.pumpAndSettle();
+      expect(advance, findsNothing);
+      expect(status, findsNothing);
+      expect(find.byType(GroundingResult), findsOneWidget);
+
+      messages.add([request(status: ChatRequestStatus.dispatchUnknown)]);
+      await tester.pump();
+      expect(advance, findsNothing);
+      expect(find.text('답변 결과를 확인할 수 없어요.'), findsOneWidget);
+      connection.update(
+        phase: ChatConnectionPhase.disconnected,
+        rpcAvailable: false,
+      );
+      messages.add([request()]);
+      await tester.pump();
+      expect(advance, findsNothing);
+      expect(find.text('전송 대기 중'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
   });
 
   testWidgets('switching rooms never paints a previous room snapshot', (
