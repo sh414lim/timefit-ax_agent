@@ -52,13 +52,18 @@ final class AuthenticatedChatConfiguration {
       final validAuthOrigin = useProductionAuthForStaging
           ? supabaseOrigin.toString() == 'https://$_productionAuthHost'
           : _isStagingOrigin(supabaseOrigin);
+      final webOrigin = scheduleWebOrigin;
+      final validWebOrigin =
+          webOrigin == null ||
+          _isStagingOrigin(webOrigin) ||
+          (useProductionAuthForStaging &&
+              webOrigin.toString() == 'https://$timeFitProductionWebHost');
       if (useDirectory ||
-          (stagingChatOnly && scheduleWebOrigin != null) ||
+          (stagingChatOnly && webOrigin != null) ||
           modelProvider != ProductionChatModelProvider.openAiApi ||
           !validAuthOrigin ||
           !_isStagingOrigin(chatOrigin) ||
-          (scheduleWebOrigin != null &&
-              !_isStagingOrigin(scheduleWebOrigin!))) {
+          !validWebOrigin) {
         throw const FormatException('authenticated_chat_staging_invalid');
       }
       return;

@@ -342,7 +342,7 @@ void main() {
     );
   });
 
-  test('staging activation binds only to explicitly configured QA origins', () {
+  test('staging binds to the configured auth and schedule origins', () {
     AuthenticatedChatConfiguration configure({
       AppEnvironment environment = AppEnvironment.staging,
       String auth = 'https://auth.qa.example.test',
@@ -402,6 +402,15 @@ void main() {
       sharedAuth.isolatedStorageNamespace,
       isNot(approved.isolatedStorageNamespace),
     );
+    const productionWeb = 'https://timefit-omega.vercel.app';
+    expect(
+      configure(
+        auth: productionAuth,
+        web: productionWeb,
+        useProductionAuthForStaging: true,
+      ).scheduleWebOrigin,
+      Uri.parse(productionWeb),
+    );
     expect(
       configure(
         auth: productionAuth,
@@ -417,7 +426,13 @@ void main() {
       () => configure(web: stagingWeb, stagingChatOnly: true),
       () => configure(
         auth: productionAuth,
-        web: 'https://timefit-omega.vercel.app',
+        web: productionWeb,
+        useProductionAuthForStaging: true,
+        stagingChatOnly: true,
+      ),
+      () => configure(
+        auth: productionAuth,
+        web: '$productionWeb/path',
         useProductionAuthForStaging: true,
       ),
       () => configure(
