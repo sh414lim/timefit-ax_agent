@@ -3,7 +3,7 @@ name: TimeFit AX iOS TestFlight archive preparation
 on:
   push:
     branches:
-      - codex/timefit-ax-mobile-icon-release-20261228
+      - codex/timefit-ax-gangneung-schedule-20261228
 
 permissions:
   contents: read
@@ -19,8 +19,8 @@ jobs:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
       TESTFLIGHT_BUNDLE: com.leofitTech.devmanager.admin.devManager.v1
-      TESTFLIGHT_VERSION: "1.0.4"
-      TESTFLIGHT_BUILD: "1784618060"
+      TESTFLIGHT_VERSION: "1.0.5"
+      TESTFLIGHT_BUILD: "1784618061"
     steps:
       - name: Check out the AX source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -48,7 +48,7 @@ jobs:
       - name: Compile the TimeFit internal test archive
         shell: bash
         env:
-          CI_CLIENT_DEFINES: ${{ secrets.CODEX_TFAX_TESTFLIGHT_DEFINES_20261228 }}
+          CI_CLIENT_DEFINES: ${{ secrets.CODEX_TFAX_SCHEDULE_DEFINES_20261228 }}
         run: |
           umask 077
           defines="$RUNNER_TEMP/timefit-client-defines.json"
@@ -83,7 +83,7 @@ jobs:
       - name: Verify and encrypt the archive for the developer Mac
         shell: bash
         env:
-          CI_ARCHIVE_RECIPIENT: ${{ secrets.CODEX_TFAX_ARCHIVE_RECIPIENT_20261228 }}
+          CI_ARCHIVE_RECIPIENT: ${{ secrets.CODEX_TFAX_SCHEDULE_ARCHIVE_RECIPIENT_20261228 }}
         run: |
           umask 077
           test -n "$CI_ARCHIVE_RECIPIENT"
