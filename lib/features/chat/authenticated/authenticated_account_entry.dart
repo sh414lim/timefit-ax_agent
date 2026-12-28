@@ -8,6 +8,63 @@ import '../../../app/widgets/ax_hologram_chrome.dart';
 import 'authenticated_chat_backend.dart';
 import 'authenticated_chat_controller.dart';
 
+class AuthenticatedAccountLoading extends StatelessWidget {
+  const AuthenticatedAccountLoading({required this.progress, super.key});
+
+  final AccountEntryProgress progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = switch (progress) {
+      AccountEntryProgress.signingIn => '로그인 중',
+      AccountEntryProgress.preparingWorkspace => '워크스페이스 준비 중',
+      AccountEntryProgress.restoringSession => '로그인 세션 복원 중',
+    };
+    return AxHologramPageFrame(
+      key: const ValueKey('ax-account-transition'),
+      child: Builder(
+        builder: (context) {
+          final style = AxHologramStyle.of(context);
+          return Scaffold(
+            backgroundColor: style.canvas,
+            body: SafeArea(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: Semantics(
+                    container: true,
+                    liveRegion: true,
+                    label: label,
+                    child: ExcludeSemantics(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 16,
+                        children: [
+                          const AxHologramMark(size: 72),
+                          Text(
+                            label,
+                            textAlign: TextAlign.center,
+                            style: style.type(18, 24, weight: 700),
+                          ),
+                          if (!MediaQuery.disableAnimationsOf(context))
+                            const SizedBox.square(
+                              dimension: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 class AuthenticatedAccountEntry extends StatefulWidget {
   const AuthenticatedAccountEntry({required this.controller, super.key});
 
@@ -32,7 +89,10 @@ class _AuthenticatedAccountEntryState extends State<AuthenticatedAccountEntry> {
   String? _error;
   String? _notice;
 
-  bool get _busy => _submitting || widget.controller.busy;
+  bool get _busy =>
+      _submitting ||
+      widget.controller.busy ||
+      widget.controller.entryProgress != null;
 
   void _switchMode({String? notice}) {
     if (_submitting && notice == null) return;
@@ -85,7 +145,11 @@ class _AuthenticatedAccountEntryState extends State<AuthenticatedAccountEntry> {
         }
       } else {
         await controller.signIn(_email.text, _password.text);
-        if (!mounted || controller.hasVerifiedIdentity) return;
+        if (!mounted ||
+            controller.hasVerifiedIdentity ||
+            controller.errorCode == null) {
+          return;
+        }
       }
       setState(() => _error = _message(controller.errorCode));
     } finally {
@@ -103,7 +167,30 @@ class _AuthenticatedAccountEntryState extends State<AuthenticatedAccountEntry> {
   }
 
   @override
-  Widget build(BuildContext context) => AxHologramPageFrame(
+  Widget build(BuildContext context) {
+    final progress = widget.controller.entryProgress;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ExcludeFocus(
+          excluding: progress != null,
+          child: ExcludeSemantics(
+            excluding: progress != null,
+            child: AbsorbPointer(
+              absorbing: progress != null,
+              child: _buildForm(),
+            ),
+          ),
+        ),
+        if (progress != null)
+          Positioned.fill(
+            child: AuthenticatedAccountLoading(progress: progress),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildForm() => AxHologramPageFrame(
     child: Builder(
       builder: (context) {
         final style = AxHologramStyle.of(context);
@@ -112,7 +199,7 @@ class _AuthenticatedAccountEntryState extends State<AuthenticatedAccountEntry> {
             ? '가입 후 사업장을 설정하거나 초대를 수락할 수 있어요.'
             : '기존 TimeFit 계정으로 계속하세요.';
         return PopScope(
-          canPop: !_registering,
+          canPop: !_registering && !_busy,
           onPopInvokedWithResult: (popped, _) {
             if (!popped && _registering && !_busy) _switchMode();
           },

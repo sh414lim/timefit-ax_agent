@@ -12,6 +12,8 @@ import 'authenticated_chat_store.dart';
 typedef AuthenticatedChatApiFactory =
     ProductionChatApi Function(ChatAuthIdentity identity);
 
+enum AccountEntryProgress { signingIn, preparingWorkspace, restoringSession }
+
 /// Auth events fence synchronously; cleanup and admission are serialized.
 /// A normal app close preserves data. Explicit logout drains and purges it.
 final class AuthenticatedChatController extends ChangeNotifier
@@ -39,6 +41,11 @@ final class AuthenticatedChatController extends ChangeNotifier
   bool _foreground = true;
   Future<void>? _closing;
   int _epoch = 0;
+  String? _observedBinding;
+  int _bindingRevision = 0;
+  AccountEntryProgress? _entryProgress;
+
+  AccountEntryProgress? get entryProgress => _entryProgress;
 
   bool get hasVerifiedIdentity =>
       identity != null && backend.currentBinding == identity?.binding;
@@ -51,13 +58,11 @@ final class AuthenticatedChatController extends ChangeNotifier
       : LocalChatSessionState.idle;
 
   void start() {
+    _observedBinding = backend.currentBinding;
     _authChanges = backend.changes.listen(
       (_) {
-        if (backend.currentBinding != identity?.binding) {
-          accountSetup = null;
-          _fence();
-        }
-        unawaited(refresh());
+        _observeBinding();
+        if (_entryProgress == null) unawaited(refresh());
       },
       onError: (Object _, StackTrace __) {
         _fence();
@@ -65,7 +70,20 @@ final class AuthenticatedChatController extends ChangeNotifier
         _notify();
       },
     );
-    unawaited(refresh());
+    if (_observedBinding == null) {
+      unawaited(refresh());
+    } else {
+      unawaited(_enter(AccountEntryProgress.restoringSession, _refreshEntry));
+    }
+  }
+
+  void _observeBinding() {
+    final binding = backend.currentBinding;
+    if (binding == _observedBinding) return;
+    _observedBinding = binding;
+    _bindingRevision++;
+    accountSetup = null;
+    _fence();
   }
 
   void _notify() {
@@ -135,10 +153,49 @@ final class AuthenticatedChatController extends ChangeNotifier
     return next;
   }
 
-  Future<void> signIn(String email, String password) => _enqueue(() async {
-    await backend.signIn(email, password);
-    await _refresh();
-  });
+  Future<void> signIn(String email, String password) =>
+      _enter(AccountEntryProgress.signingIn, () async {
+        await backend.signIn(email, password);
+        _entryProgress = AccountEntryProgress.preparingWorkspace;
+        _notify();
+        await _refreshEntry();
+        if (!hasVerifiedIdentity) {
+          throw const AuthenticatedChatFailure('sign_in_failed');
+        }
+      });
+
+  Future<void> _enter(
+    AccountEntryProgress progress,
+    Future<void> Function() action,
+  ) async {
+    if (_closed || _entryProgress != null) return;
+    _entryProgress = progress;
+    _notify();
+    try {
+      await _enqueue(action);
+    } finally {
+      _entryProgress = null;
+      _notify();
+    }
+  }
+
+  Future<void> _refreshEntry() async {
+    // The SDK installs the binding before its signed-in event is delivered.
+    // Observe it before verification so a delayed echo cannot fence this work.
+    _observeBinding();
+    int revision;
+    do {
+      revision = _bindingRevision;
+      try {
+        await _refresh();
+      } on AuthenticatedChatFailure catch (error) {
+        if (error.code != 'auth_session_changed' ||
+            revision == _bindingRevision) {
+          rethrow;
+        }
+      }
+    } while (!_closed && !_signingOut && revision != _bindingRevision);
+  }
 
   Future<bool> register(ChatRegistration registration) async {
     var registered = false;

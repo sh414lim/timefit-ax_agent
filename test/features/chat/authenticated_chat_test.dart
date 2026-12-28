@@ -11,6 +11,7 @@ import 'package:timefit_native/app/theme/app_theme.dart';
 import 'package:timefit_native/features/chat/application/chat_connection_controller.dart';
 import 'package:timefit_native/features/chat/application/chat_session_coordinator.dart';
 import 'package:timefit_native/features/chat/authenticated/authenticated_account_entry.dart';
+import 'package:timefit_native/features/chat/authenticated/authenticated_chat_app.dart';
 import 'package:timefit_native/features/chat/authenticated/authenticated_chat_backend.dart';
 import 'package:timefit_native/features/chat/authenticated/authenticated_chat_controller.dart';
 import 'package:timefit_native/features/chat/authenticated/authenticated_chat_store.dart';
@@ -46,6 +47,12 @@ class Backend implements AuthenticatedChatBackend {
   ChatAuthIdentity? identityValue = identity;
   final events = StreamController<void>.broadcast(sync: true);
   Object? failure;
+  Object? signInFailure;
+  Completer<void>? signingIn;
+  Completer<void>? verifying;
+  bool emitSignedIn = true;
+  int signInCalls = 0;
+  int signedInVerifications = 0;
   Completer<void>? opening;
   int revision = 1;
   final openedIds = <String>[];
@@ -59,11 +66,19 @@ class Backend implements AuthenticatedChatBackend {
   @override
   Stream<void> get changes => events.stream;
   @override
-  Future<ChatAuthIdentity?> verifyIdentity() async => identityValue;
+  Future<ChatAuthIdentity?> verifyIdentity() async {
+    if (identityValue != null) signedInVerifications++;
+    await verifying?.future;
+    return identityValue;
+  }
+
   @override
   Future<void> signIn(String email, String password) async {
+    signInCalls++;
+    await signingIn?.future;
+    if (signInFailure case final error?) throw error;
     identityValue = identity;
-    events.add(null);
+    if (emitSignedIn) events.add(null);
   }
 
   @override
@@ -517,6 +532,187 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
     unawaited(backend.events.close());
+  });
+
+  group('account entry transition', () {
+    late Directory root;
+    late Backend backend;
+    late AuthenticatedChatController controller;
+
+    setUp(() async {
+      root = await Directory.systemTemp.createTemp('ax-account-entry-');
+      backend = Backend()..identityValue = null;
+    });
+
+    AuthenticatedChatController createController() =>
+        controller = AuthenticatedChatController(
+          backend: backend,
+          store: AuthenticatedChatStore(
+            root,
+            conversationId: () => conversation,
+          ),
+          apiFactory: (_) => Api(),
+        );
+
+    tearDown(() async {
+      await backend.events.close();
+      await root.delete(recursive: true);
+    });
+
+    Future<void> waitFor(bool Function() ready) async {
+      for (var attempt = 0; attempt < 200; attempt++) {
+        if (ready()) return;
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      fail('Account entry did not reach the expected state.');
+    }
+
+    test(
+      'a corrected retry stays in workspace preparation through a late auth event',
+      () async {
+        createController().start();
+        await controller.refresh();
+        backend.signInFailure = const AuthenticatedChatFailure(
+          'invalid_credentials',
+        );
+        await controller.signIn(
+          'fixture@example.test',
+          'incorrect-fixture-pass',
+        );
+        expect(controller.errorCode, 'invalid_credentials');
+        expect(controller.entryProgress, isNull);
+        final opening = Completer<void>();
+        final verifying = Completer<void>();
+        final signingIn = Completer<void>();
+        backend
+          ..signInFailure = null
+          ..opening = opening
+          ..emitSignedIn = false
+          ..signingIn = signingIn;
+        final operation = controller.signIn(
+          'fixture@example.test',
+          'fixture-pass',
+        );
+        try {
+          expect(controller.entryProgress, AccountEntryProgress.signingIn);
+          await controller.signIn('fixture@example.test', 'fixture-pass');
+          await waitFor(() => backend.signInCalls == 2);
+          backend.verifying = verifying;
+          signingIn.complete();
+          await waitFor(() => backend.signedInVerifications == 1);
+          expect(
+            controller.entryProgress,
+            AccountEntryProgress.preparingWorkspace,
+          );
+          backend.events.add(null);
+          verifying.complete();
+          await waitFor(() => backend.openedIds.isNotEmpty);
+          expect(
+            controller.entryProgress,
+            AccountEntryProgress.preparingWorkspace,
+          );
+          expect(controller.errorCode, isNull);
+          opening.complete();
+          await operation;
+          expect(controller.entryProgress, isNull);
+          expect(controller.resources?.usable, isTrue);
+          expect(backend.openedIds, [conversation]);
+          expect(backend.signedInVerifications, 1);
+        } finally {
+          for (final gate in [opening, verifying, signingIn]) {
+            if (!gate.isCompleted) gate.complete();
+          }
+          await operation;
+          await controller.closePreservingData();
+        }
+      },
+    );
+
+    testWidgets(
+      'the login error appears only after rejection and can be retried',
+      (tester) async {
+        final first = Completer<void>();
+        final second = Completer<void>();
+        backend
+          ..signingIn = first
+          ..signInFailure = const AuthenticatedChatFailure(
+            'invalid_credentials',
+          );
+        final submit = find.byKey(const ValueKey('ax-account-submit'));
+        final email = find.byKey(const ValueKey('ax-account-email'));
+        final password = find.byKey(const ValueKey('ax-account-password'));
+        final error = find.text('이메일 또는 비밀번호를 다시 확인해 주세요.');
+        await tester.pumpWidget(
+          AuthenticatedChatApp(controller: createController()),
+        );
+        await tester.pumpAndSettle();
+        try {
+          await tester.enterText(email, 'fixture@example.test');
+          await tester.enterText(password, 'fixture-pass');
+          await tester.ensureVisible(submit);
+          final repeat = tester.widget<FilledButton>(submit).onPressed!;
+          await tester.tap(submit);
+          repeat();
+          await tester.pump();
+          expect(find.text('로그인 중'), findsOneWidget);
+          expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+          expect(error, findsNothing);
+          expect(backend.signInCalls, 1);
+
+          first.complete();
+          await tester.pumpAndSettle();
+          expect(error, findsOneWidget);
+          expect(
+            tester.widget<TextFormField>(email).controller!.text,
+            'fixture@example.test',
+          );
+          expect(backend.openedIds, isEmpty);
+
+          backend.signingIn = second;
+          await tester.enterText(password, 'second-fixture-pass');
+          await tester.ensureVisible(submit);
+          await tester.tap(submit);
+          await tester.pump();
+          expect(find.text('로그인 중'), findsOneWidget);
+          expect(error, findsNothing);
+          expect(backend.signInCalls, 2);
+          second.complete();
+          await tester.pumpAndSettle();
+          expect(error, findsOneWidget);
+        } finally {
+          if (!first.isCompleted) first.complete();
+          if (!second.isCompleted) second.complete();
+          await tester.pump();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+        }
+      },
+    );
+
+    test(
+      'a saved session restores through the same workspace without signing in',
+      () async {
+        backend.identityValue = identity;
+        final verifying = Completer<void>();
+        backend.verifying = verifying;
+        createController().start();
+        try {
+          expect(
+            controller.entryProgress,
+            AccountEntryProgress.restoringSession,
+          );
+          backend.events.add(null);
+          verifying.complete();
+          await waitFor(() => controller.entryProgress == null);
+          expect(controller.resources?.usable, isTrue);
+          expect(backend.signInCalls, 0);
+          expect(backend.openedIds, [conversation]);
+        } finally {
+          if (!verifying.isCompleted) verifying.complete();
+          await controller.closePreservingData();
+        }
+      },
+    );
   });
 
   group('real disk, auth lifecycle, existing outbox executor', () {

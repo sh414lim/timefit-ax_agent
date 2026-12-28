@@ -173,6 +173,15 @@ class _AuthenticatedChatAppState extends State<AuthenticatedChatApp>
             ),
           );
         }
+        final entry = controller.entryProgress;
+        if (entry == AccountEntryProgress.restoringSession) {
+          return const AuthenticatedAccountLoading(
+            progress: AccountEntryProgress.restoringSession,
+          );
+        }
+        if (entry != null) {
+          return AuthenticatedAccountEntry(controller: controller);
+        }
         if (resources != null && resources.usable) {
           return AxHologramPageFrame(
             child: ChatSessionGate(
