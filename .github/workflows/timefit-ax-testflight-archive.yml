@@ -19,8 +19,8 @@ jobs:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
       TESTFLIGHT_BUNDLE: com.leofitTech.devmanager.admin.devManager.v1
-      TESTFLIGHT_VERSION: "1.0.5"
-      TESTFLIGHT_BUILD: "1784618061"
+      TESTFLIGHT_VERSION: "1.0.6"
+      TESTFLIGHT_BUILD: "1784618062"
     steps:
       - name: Check out the AX source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
