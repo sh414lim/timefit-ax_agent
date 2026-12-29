@@ -128,7 +128,7 @@ archive_workflow='.github/workflows/timefit-ax-testflight-archive.yml'
 if [[ -f "$archive_workflow" ]]; then
   # The shipping branch has an unsigned, encrypted archive workflow. Recognize
   # only the reviewed archive for the current internal build, so changing it fails this gate.
-  if [[ "$(git hash-object --no-filters -- "$archive_workflow")" == eb61b4fe2d67b9e345442a48906ecea1c2e52b28 ]]; then
+  if [[ "$(git hash-object --no-filters -- "$archive_workflow")" == 424387c5c2e46464ff245853634cf0a3bf0e332c ]]; then
     workflows+=(":(exclude)$archive_workflow")
   else
     fail 'The internal archive workflow differs from the reviewed version.'
