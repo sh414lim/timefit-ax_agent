@@ -68,6 +68,13 @@ String productionBodyDigest(String body) =>
 const productionChatBodyByteLimit = 4096;
 const _productionFrameByteLimit = 8192;
 const _exampleChatId = '00000000-0000-0000-0000-000000000000';
+const _legacyTurnSequenceLimit = 8;
+// SQLite stores the user's and assistant's ordinals as 2n-1 and 2n.
+const _extendedTurnSequenceLimit = 4503599627370495;
+
+@visibleForTesting
+bool supportsProductionTurnSequenceV1(Object? advertised) =>
+    advertised is int && advertised == 1;
 
 String _encodeChatCommand(
   String requestId,
@@ -75,6 +82,7 @@ String _encodeChatCommand(
   String? body,
   String? groundingRef,
   bool includeSchedulePreview = false,
+  bool extendedTurnSequence = false,
   required int resultVersion,
 }) => jsonEncode(<String, Object>{
   'protocolVersion': 1,
@@ -89,6 +97,7 @@ String _encodeChatCommand(
   if (groundingRef != null) 'groundingRef': groundingRef,
   if (includeSchedulePreview) 'includeSchedulePreview': true,
   if (resultVersion > 1) 'resultContractVersion': resultVersion,
+  if (groundingRef == null && extendedTurnSequence) 'turnSequenceVersion': 1,
 });
 
 bool productionChatSendFitsFrame(String body) =>
@@ -98,6 +107,7 @@ bool productionChatSendFitsFrame(String body) =>
             _exampleChatId,
             _exampleChatId,
             body: body.trim(),
+            extendedTurnSequence: true,
             resultVersion: 3,
           ),
         )
@@ -135,6 +145,7 @@ final class ProductionChatTurn {
     String requestId, {
     bool supportsRejection = false,
     bool supportsGrounding = false,
+    bool extendedTurnSequence = false,
   }) {
     if (raw is! Map<String, dynamic>) {
       throw const FormatException('Invalid chat turn');
@@ -159,7 +170,10 @@ final class ProductionChatTurn {
         expected.difference(raw.keys.toSet()).isNotEmpty ||
         sequence is! int ||
         sequence < 1 ||
-        sequence > 8 ||
+        sequence >
+            (extendedTurnSequence
+                ? _extendedTurnSequenceLimit
+                : _legacyTurnSequenceLimit) ||
         raw['clientMessageId'] != requestId ||
         raw['clientRequestId'] != requestId ||
         assistantId is! String ||
@@ -395,6 +409,9 @@ final class ProductionChatTransport
       final version = advertised is int && (advertised == 2 || advertised == 3)
           ? advertised
           : 1;
+      final extendedTurnSequence =
+          version >= 2 &&
+          supportsProductionTurnSequenceV1(readyPayload['turnSequenceVersion']);
       if (groundingRef != null && version != 3) {
         throw const ProductionChatFailure('production_grounding_unavailable');
       }
@@ -407,6 +424,7 @@ final class ProductionChatTransport
         body: body,
         groundingRef: groundingRef,
         includeSchedulePreview: includePreview,
+        extendedTurnSequence: extendedTurnSequence,
         resultVersion: version,
       );
       if (utf8.encode(command).length > _productionFrameByteLimit) {
@@ -461,6 +479,7 @@ final class ProductionChatTransport
                   requestId,
                   supportsRejection: version >= 2,
                   supportsGrounding: version == 3,
+                  extendedTurnSequence: extendedTurnSequence,
                 );
         }
         final turn = ProductionChatTurn.decode(
@@ -468,6 +487,7 @@ final class ProductionChatTransport
           requestId,
           supportsRejection: version >= 2,
           supportsGrounding: version == 3,
+          extendedTurnSequence: extendedTurnSequence,
         );
         if (turn.bodySha256 != productionBodyDigest(body)) {
           throw const FormatException('Chat body mismatch');

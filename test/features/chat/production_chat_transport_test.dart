@@ -11,6 +11,33 @@ void main() {
     expect(isValidProductionChatBody('"' * 4096), isFalse);
   });
 
+  test('the escaped send boundary includes the optional sequence field', () {
+    final exact = '${'"' * 3993}!';
+    expect(productionChatSendFitsFrame(exact), isTrue);
+    expect(isValidProductionChatBody(exact), isTrue);
+    expect(productionChatSendFitsFrame('$exact!'), isFalse);
+  });
+
+  test('only an integer sequence capability opts into the longer contract', () {
+    final supported = decodeProductionJson('{"turnSequenceVersion":1}');
+    expect(
+      supportsProductionTurnSequenceV1(supported['turnSequenceVersion']),
+      isTrue,
+    );
+    for (final raw in [
+      '{}',
+      '{"turnSequenceVersion":null}',
+      '{"turnSequenceVersion":1.0}',
+      '{"turnSequenceVersion":1e0}',
+      '{"turnSequenceVersion":"1"}',
+      '{"turnSequenceVersion":true}',
+      '{"turnSequenceVersion":2}',
+    ]) {
+      final advertised = decodeProductionJson(raw)['turnSequenceVersion'];
+      expect(supportsProductionTurnSequenceV1(advertised), isFalse);
+    }
+  });
+
   test(
     'a pinned authority rejects missing or rotated server grants before dispatch',
     () {
@@ -197,6 +224,55 @@ void main() {
       }
     },
   );
+
+  test('negotiated turns preserve the true ordinal through the safe limit', () {
+    const request = '11111111-1111-4111-8111-111111111111';
+    const reference = '22222222-2222-4222-8222-222222222222';
+    const limit = 4503599627370495;
+    final turn = <String, Object>{
+      'clientMessageId': request,
+      'clientRequestId': request,
+      'assistantMessageId': reference,
+      'bodySha256': productionBodyDigest('합성 질문'),
+      'state': 'complete',
+      'answer': '합성 답변',
+    };
+    for (final sequence in [9, 30, limit]) {
+      final receipt = <String, Object>{...turn, 'sequence': sequence};
+      expect(
+        ProductionChatTurn.decode(
+          receipt,
+          request,
+          extendedTurnSequence: true,
+        ).sequence,
+        sequence,
+      );
+      expect(
+        () => ProductionChatTurn.decode(receipt, request),
+        throwsFormatException,
+      );
+    }
+    for (final invalid in [0, -1, 9.0, '30', limit + 1]) {
+      expect(
+        () => ProductionChatTurn.decode(
+          {...turn, 'sequence': invalid},
+          request,
+          extendedTurnSequence: true,
+        ),
+        throwsFormatException,
+      );
+    }
+    final historical = <String, Object>{...turn, 'sequence': 8};
+    expect(ProductionChatTurn.decode(historical, request).sequence, 8);
+    expect(
+      ProductionChatTurn.decode(
+        historical,
+        request,
+        extendedTurnSequence: true,
+      ).sequence,
+      8,
+    );
+  });
 
   test('grounded turns accept a reference only with the new contract', () {
     const request = '11111111-1111-4111-8111-111111111111';

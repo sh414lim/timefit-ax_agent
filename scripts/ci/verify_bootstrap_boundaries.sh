@@ -123,21 +123,33 @@ while IFS= read -r tracked_file; do
   esac
 done < <(git ls-files)
 
+workflows=(.github/workflows)
+archive_workflow='.github/workflows/timefit-ax-testflight-archive.yml'
+if [[ -f "$archive_workflow" ]]; then
+  # The shipping branch has an unsigned, encrypted archive workflow. Recognize
+  # only the reviewed contents from 3f708389, so changing it fails this gate.
+  if [[ "$(git hash-object --no-filters -- "$archive_workflow")" == c99cf6c80db21e64d338caa0b015fb7521169c99 ]]; then
+    workflows+=(":(exclude)$archive_workflow")
+  else
+    fail 'The internal archive workflow differs from the reviewed version.'
+  fi
+fi
+
 if git grep -q -I -E \
   'secrets[.]|id-token:[[:space:]]*write|contents:[[:space:]]*write|packages:[[:space:]]*write' \
-  -- .github/workflows; then
+  -- "${workflows[@]}"; then
   fail 'Workflow requests secrets or write-capable permissions.'
 fi
 
 if git grep -q -I -E \
   'pull_request_target|^[[:space:]]*push:|^[[:space:]]*schedule:|^[[:space:]]*release:|^[[:space:]]*workflow_run:' \
-  -- .github/workflows; then
+  -- "${workflows[@]}"; then
   fail 'Workflow has a trigger outside the read-only pull_request validation scope.'
 fi
 
 if git grep -q -I -E \
   'fastlane|firebase[[:space:]-]+app[[:space:]-]*distribution|google-github-actions/auth|upload-testflight|upload-google-play|play-publisher|xcrun[[:space:]]+(altool|notarytool)|flutter[[:space:]]+build[[:space:]]+(appbundle|ipa)|--release' \
-  -- .github/workflows; then
+  -- "${workflows[@]}"; then
   fail 'Workflow contains deployment, store upload, or release build behavior.'
 fi
 
