@@ -133,6 +133,14 @@ approved_defines="$(production_defines https://ax.release.example.test)"
 run_case pass 'production archive for the existing TimeFit app' \
   production lib/main_production.dart "$project/lib/main_production.dart" \
   Release-production iphoneos iphoneos26.2 "$production_bundle" "$approved_defines"
+run_case pass 'production archive for the Mac mini public port' \
+  production lib/main_production.dart lib/main_production.dart \
+  Release-production iphoneos iphoneos26.2 "$production_bundle" \
+  "$(production_defines https://macmini.tailc4937a.ts.net:8443)"
+run_case reject 'production archive pointed at the Mac mini private port' \
+  production lib/main_production.dart lib/main_production.dart \
+  Release-production iphoneos iphoneos26.2 "$production_bundle" \
+  "$(production_defines https://macmini.tailc4937a.ts.net)"
 run_case reject 'production archive without authenticated client settings' \
   production lib/main_production.dart lib/main_production.dart \
   Release-production iphoneos iphoneos26.2 "$production_bundle"

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../application/chat_session_coordinator.dart';
 import '../infrastructure/production_chat_transport.dart';
@@ -22,10 +23,12 @@ final class AuthenticatedChatController extends ChangeNotifier
     required this.backend,
     required this.store,
     required this.apiFactory,
+    this.modelConsentPreferences,
   });
   final AuthenticatedChatBackend backend;
   final AuthenticatedChatStore store;
   final AuthenticatedChatApiFactory apiFactory;
+  final SharedPreferences? modelConsentPreferences;
   final _local = LocalChatSessionCoordinator();
   StreamSubscription<void>? _authChanges;
   Future<void> _serial = Future<void>.value();
@@ -44,11 +47,17 @@ final class AuthenticatedChatController extends ChangeNotifier
   String? _observedBinding;
   int _bindingRevision = 0;
   AccountEntryProgress? _entryProgress;
+  ChatOrganization? _modelConsentOrganization;
 
   AccountEntryProgress? get entryProgress => _entryProgress;
 
   bool get hasVerifiedIdentity =>
       identity != null && backend.currentBinding == identity?.binding;
+
+  bool get needsModelConsent => _modelConsentOrganization != null;
+
+  String _modelConsentKey(ChatAuthIdentity current) =>
+      'timefit.ax.openai-consent.v1.${current.storageKey}';
 
   @override
   LocalChatSessionState get state => _local.cleanupPending
@@ -83,6 +92,7 @@ final class AuthenticatedChatController extends ChangeNotifier
     _observedBinding = binding;
     _bindingRevision++;
     accountSetup = null;
+    _modelConsentOrganization = null;
     _fence();
   }
 
@@ -253,6 +263,7 @@ final class AuthenticatedChatController extends ChangeNotifier
     }
     if (target == null && list.length == 1) target = list.single;
     if (target == null) {
+      _modelConsentOrganization = null;
       if (resources != null) {
         _fence();
         await _dropResources();
@@ -289,11 +300,33 @@ final class AuthenticatedChatController extends ChangeNotifier
     await _open(current, value);
   });
 
+  Future<void> allowModelSharing() => _enqueue(() async {
+    final current = identity;
+    final selected = _modelConsentOrganization;
+    final preferences = modelConsentPreferences;
+    final epoch = _epoch;
+    if (current == null ||
+        selected == null ||
+        preferences == null ||
+        !_current(current, epoch)) {
+      return;
+    }
+    if (!await preferences.setBool(_modelConsentKey(current), true)) {
+      throw const AuthenticatedChatFailure('model_consent_save_failed');
+    }
+    if (_current(current, epoch)) await _open(current, selected);
+  });
+
   Future<void> _open(
     ChatAuthIdentity current,
     ChatOrganization selected,
   ) async {
     final epoch = _epoch;
+    if (modelConsentPreferences case final preferences?) {
+      final allowed = preferences.getBool(_modelConsentKey(current));
+      _modelConsentOrganization = allowed == true ? null : selected;
+      if (allowed != true) return;
+    }
     final conversation = await store.conversation(current, selected.id);
     if (!_current(current, epoch)) return;
     final grant = await backend.openConversation(

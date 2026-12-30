@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 PRODUCTION_AUTH = "https://xzcvgxnhospcedeebnsf.supabase.co"
 PRODUCTION_WEB = "https://timefit-omega.vercel.app"
+MAC_MINI_PRODUCTION = "https://macmini.tailc4937a.ts.net:8443"
 OTHER_ORIGINS = {
     PRODUCTION_AUTH,
     PRODUCTION_WEB,
@@ -63,7 +64,7 @@ def validate(defines):
     origin = defines.get("TIMEFIT_AX_CHAT_ORIGIN", "")
     hostname = urlsplit(origin).hostname or ""
     if (
-        origin != f"https://{hostname}"
+        origin not in (f"https://{hostname}", MAC_MINI_PRODUCTION)
         or len(hostname) > 253
         or not DNS_HOST.fullmatch(hostname)
         or hostname.endswith((".internal", ".local"))

@@ -10,6 +10,7 @@ import '../domain/schedule_preview.dart';
 import '../infrastructure/production_chat_transport.dart';
 
 const _productionAuthHost = 'xzcvgxnhospcedeebnsf.supabase.co';
+const _macMiniProductionChatOrigin = 'https://macmini.tailc4937a.ts.net:8443';
 const _timeFitQaChatHosts = {
   'macmini.tailc4937a.ts.net',
   'timefit-ax-qa.tailc4937a.ts.net',
@@ -72,9 +73,12 @@ final class AuthenticatedChatConfiguration {
       }
       return;
     }
+    final macMiniProduction =
+        environment == AppEnvironment.production &&
+        chatOrigin.toString() == _macMiniProductionChatOrigin;
     if (environment == AppEnvironment.production &&
+        !macMiniProduction &&
         (!isNamedHttpsOrigin(chatOrigin) ||
-            useDirectory ||
             chatOrigin.host == _productionAuthHost ||
             chatOrigin.host == timeFitProductionWebHost ||
             chatOrigin.host.endsWith('.internal') ||
@@ -83,6 +87,7 @@ final class AuthenticatedChatConfiguration {
       throw const FormatException('authenticated_chat_configuration_invalid');
     }
     if (scheduleWebOrigin != null ||
+        (environment == AppEnvironment.production && useDirectory) ||
         modelProvider != ProductionChatModelProvider.openAiApi ||
         supabaseOrigin.toString() != 'https://$_productionAuthHost' ||
         chatOrigin.scheme != 'https' ||
@@ -91,7 +96,7 @@ final class AuthenticatedChatConfiguration {
         chatOrigin.path.isNotEmpty ||
         chatOrigin.hasQuery ||
         chatOrigin.hasFragment ||
-        chatOrigin.hasPort) {
+        (chatOrigin.hasPort && !macMiniProduction)) {
       throw const FormatException('authenticated_chat_configuration_invalid');
     }
   }

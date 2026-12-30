@@ -14,12 +14,14 @@ class AuthenticatedChatWorkspace extends StatefulWidget {
     required this.resources,
     required this.organizationName,
     required this.onSignOut,
+    this.accountDeletionAction,
     super.key,
   });
 
   final AuthenticatedChatResources resources;
   final String organizationName;
   final Future<void> Function() onSignOut;
+  final Widget? accountDeletionAction;
 
   @override
   State<AuthenticatedChatWorkspace> createState() =>
@@ -131,6 +133,7 @@ class _AuthenticatedChatWorkspaceState
                   },
                   child: const Text('로그아웃'),
                 ),
+                if (widget.accountDeletionAction case final action?) action,
               ],
             ),
           ),

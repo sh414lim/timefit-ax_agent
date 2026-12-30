@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' show BaseRequest;
 import 'package:http/io_client.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../app/theme/app_theme.dart';
@@ -15,6 +16,7 @@ import '../infrastructure/production_chat_directory.dart';
 import '../infrastructure/production_chat_transport.dart';
 import '../presentation/chat_session_gate.dart';
 import 'authenticated_account_access.dart';
+import 'authenticated_account_deletion.dart';
 import 'authenticated_account_entry.dart';
 import 'authenticated_chat_backend.dart';
 import 'authenticated_chat_controller.dart';
@@ -60,6 +62,9 @@ Future<void> runAuthenticatedChatApp(AppEnvironment environment) async {
     final support = await getApplicationSupportDirectory();
     final controller = AuthenticatedChatController(
       backend: backend,
+      modelConsentPreferences: environment == AppEnvironment.production
+          ? await SharedPreferences.getInstance()
+          : null,
       store: AuthenticatedChatStore(
         Directory(
           namespace == null
@@ -89,7 +94,14 @@ Future<void> runAuthenticatedChatApp(AppEnvironment environment) async {
         );
       },
     );
-    runApp(AuthenticatedChatApp(controller: controller));
+    runApp(
+      AuthenticatedChatApp(
+        controller: controller,
+        accountDeletion: environment == AppEnvironment.production
+            ? AuthenticatedAccountDeletion(backend)
+            : null,
+      ),
+    );
   } on Object {
     runApp(
       MaterialApp(
@@ -121,8 +133,13 @@ final class _PinnedAuthClient extends IOClient {
 }
 
 class AuthenticatedChatApp extends StatefulWidget {
-  const AuthenticatedChatApp({required this.controller, super.key});
+  const AuthenticatedChatApp({
+    required this.controller,
+    this.accountDeletion,
+    super.key,
+  });
   final AuthenticatedChatController controller;
+  final AuthenticatedAccountDeletion? accountDeletion;
   @override
   State<AuthenticatedChatApp> createState() => _AuthenticatedChatAppState();
 }
@@ -165,6 +182,18 @@ class _AuthenticatedChatAppState extends State<AuthenticatedChatApp>
       builder: (context, _) {
         final controller = widget.controller;
         final resources = controller.resources;
+        final deletion = widget.accountDeletion;
+        final identity = controller.identity;
+        final accountDeletionAction =
+            deletion != null &&
+                identity != null &&
+                controller.hasVerifiedIdentity
+            ? AccountDeletionAction(
+                key: ValueKey(identity.binding),
+                loadStatus: () => deletion.status(identity),
+                requestDeletion: () => deletion.request(identity),
+              )
+            : null;
         if (controller.state == LocalChatSessionState.cleanupPending) {
           return Scaffold(
             body: ChatSessionGate(
@@ -191,6 +220,7 @@ class _AuthenticatedChatAppState extends State<AuthenticatedChatApp>
                 resources: resources,
                 organizationName: controller.organization?.name ?? 'TimeFit AX',
                 onSignOut: controller.signOut,
+                accountDeletionAction: accountDeletionAction,
               ),
             ),
           );
@@ -198,7 +228,10 @@ class _AuthenticatedChatAppState extends State<AuthenticatedChatApp>
         if (!controller.hasVerifiedIdentity) {
           return AuthenticatedAccountEntry(controller: controller);
         }
-        return AuthenticatedAccountAccess(controller: controller);
+        return AuthenticatedAccountAccess(
+          controller: controller,
+          accountDeletionAction: accountDeletionAction,
+        );
       },
     ),
   );

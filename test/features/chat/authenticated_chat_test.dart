@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timefit_native/app/theme/app_theme.dart';
 import 'package:timefit_native/features/chat/application/chat_connection_controller.dart';
@@ -483,10 +484,15 @@ void main() {
       );
 
       expect(production().isolatedStorageNamespace, isNull);
+      const macMini = 'https://macmini.tailc4937a.ts.net:8443';
+      expect(production(chat: macMini).chatOrigin.port, 8443);
       for (final rejected in [
         () => production(auth: 'https://auth.qa.example.test'),
         () => production(chat: 'https://timefit-ax-qa.tailc4937a.ts.net'),
         () => production(chat: 'https://macmini.tailc4937a.ts.net'),
+        () => production(chat: 'https://macmini.tailc4937a.ts.net:10000'),
+        () => production(chat: '$macMini/v1'),
+        () => production(chat: macMini, useDirectory: true),
         () => production(chat: 'https://timefit-omega.vercel.app'),
         () => production(chat: 'https://127.0.0.1'),
         () => production(chat: 'https://timefit-ax.internal'),
@@ -581,6 +587,42 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
     unawaited(backend.events.close());
+  });
+
+  test('production consent gates chat before opening an outbox', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final root = await Directory.systemTemp.createTemp('ax-model-consent-');
+    final backend = Backend();
+    final api = Api();
+    final controller = AuthenticatedChatController(
+      backend: backend,
+      store: AuthenticatedChatStore(root),
+      apiFactory: (_) => api,
+      modelConsentPreferences: preferences,
+    );
+    addTearDown(() async {
+      await controller.closePreservingData();
+      await backend.events.close();
+      await root.delete(recursive: true);
+    });
+
+    await controller.refresh();
+    expect(controller.hasVerifiedIdentity, isTrue);
+    expect(controller.needsModelConsent, isTrue);
+    expect(backend.openedIds, isEmpty);
+    expect(controller.resources, isNull);
+
+    await controller.allowModelSharing();
+    expect(controller.needsModelConsent, isFalse);
+    expect(backend.openedIds, hasLength(1));
+    expect(controller.resources?.usable, isTrue);
+    expect(preferences.getKeys(), hasLength(1));
+
+    await controller.refresh();
+    expect(controller.needsModelConsent, isFalse);
+    expect(api.sends, 0);
   });
 
   group('account entry transition', () {

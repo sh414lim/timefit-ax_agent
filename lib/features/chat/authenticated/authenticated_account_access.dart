@@ -8,9 +8,14 @@ import 'authenticated_chat_backend.dart';
 import 'authenticated_chat_controller.dart';
 
 class AuthenticatedAccountAccess extends StatelessWidget {
-  const AuthenticatedAccountAccess({required this.controller, super.key});
+  const AuthenticatedAccountAccess({
+    required this.controller,
+    this.accountDeletionAction,
+    super.key,
+  });
 
   final AuthenticatedChatController controller;
+  final Widget? accountDeletionAction;
   static final _timeFitWeb = Uri.https('timefit-omega.vercel.app', '/');
 
   Future<void> _openWorkplaceSetup(BuildContext context) async {
@@ -37,9 +42,14 @@ class AuthenticatedAccountAccess extends StatelessWidget {
         final invite = setup?.invite;
         final busy = controller.busy;
         final hasOrganizations = controller.organizations.isNotEmpty;
+        final needsModelConsent = controller.needsModelConsent;
         final missingMembership =
             controller.errorCode == 'no_active_membership';
-        final title = hasOrganizations ? '사업장 선택' : '사업장 연결';
+        final title = needsModelConsent
+            ? 'OpenAI 데이터 전송 동의'
+            : hasOrganizations
+            ? '사업장 선택'
+            : '사업장 연결';
         return Scaffold(
           backgroundColor: style.canvas,
           appBar: AxHologramHeader(
@@ -69,15 +79,26 @@ class AuthenticatedAccountAccess extends StatelessWidget {
                       const _AccessMessage('초대를 수락하지 못했습니다. 초대 상태를 다시 확인해 주세요.')
                     else if (controller.errorCode != null && !missingMembership)
                       const _AccessMessage('연결을 확인하지 못했습니다. 다시 확인해 주세요.'),
-                    for (final organization in controller.organizations)
-                      ListTile(
-                        title: Text(organization.name),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: busy
-                            ? null
-                            : () => controller.selectOrganization(organization),
+                    if (needsModelConsent) ...[
+                      const _AccessMessage(
+                        '답변을 생성할 때 채팅에 입력한 내용과 대화 일부가 OpenAI로 전송될 수 있습니다. '
+                        '메시지에 개인 정보가 포함된 경우 그 정보도 함께 전송될 수 있습니다.',
                       ),
-                    if (invite != null) ...[
+                      FilledButton(
+                        onPressed: busy ? null : controller.allowModelSharing,
+                        child: const Text('동의하고 채팅 시작'),
+                      ),
+                    ] else
+                      for (final organization in controller.organizations)
+                        ListTile(
+                          title: Text(organization.name),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: busy
+                              ? null
+                              : () =>
+                                    controller.selectOrganization(organization),
+                        ),
+                    if (!needsModelConsent && invite != null) ...[
                       _AccessMessage('${invite.organizationName}에서 초대를 보냈습니다.'),
                       FilledButton(
                         onPressed: busy ? null : controller.acceptInvitation,
@@ -120,10 +141,12 @@ class AuthenticatedAccountAccess extends StatelessWidget {
                       const _AccessMessage(
                         '연결된 사업장이 없습니다. 관리자에게 계정의 소속을 확인해 주세요.',
                       ),
-                    TextButton(
-                      onPressed: busy ? null : controller.refresh,
-                      child: const Text('다시 확인'),
-                    ),
+                    if (!needsModelConsent)
+                      TextButton(
+                        onPressed: busy ? null : controller.refresh,
+                        child: const Text('다시 확인'),
+                      ),
+                    if (accountDeletionAction case final action?) action,
                   ],
                 ),
               ),
