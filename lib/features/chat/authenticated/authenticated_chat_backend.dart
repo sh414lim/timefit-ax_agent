@@ -10,6 +10,10 @@ import '../domain/schedule_preview.dart';
 import '../infrastructure/production_chat_transport.dart';
 
 const _productionAuthHost = 'xzcvgxnhospcedeebnsf.supabase.co';
+const _timeFitQaChatHosts = {
+  'macmini.tailc4937a.ts.net',
+  'timefit-ax-qa.tailc4937a.ts.net',
+};
 
 final class AuthenticatedChatConfiguration {
   AuthenticatedChatConfiguration({
@@ -68,8 +72,17 @@ final class AuthenticatedChatConfiguration {
       }
       return;
     }
-    if (environment != AppEnvironment.dev ||
-        scheduleWebOrigin != null ||
+    if (environment == AppEnvironment.production &&
+        (!isNamedHttpsOrigin(chatOrigin) ||
+            useDirectory ||
+            chatOrigin.host == _productionAuthHost ||
+            chatOrigin.host == timeFitProductionWebHost ||
+            chatOrigin.host.endsWith('.internal') ||
+            chatOrigin.host.endsWith('.local') ||
+            _timeFitQaChatHosts.contains(chatOrigin.host))) {
+      throw const FormatException('authenticated_chat_configuration_invalid');
+    }
+    if (scheduleWebOrigin != null ||
         modelProvider != ProductionChatModelProvider.openAiApi ||
         supabaseOrigin.toString() != 'https://$_productionAuthHost' ||
         chatOrigin.scheme != 'https' ||

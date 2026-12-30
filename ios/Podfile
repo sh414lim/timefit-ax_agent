@@ -10,6 +10,7 @@ project 'Runner', {
   'Profile-staging' => :release,
   'Release-dev' => :release,
   'Release-staging' => :release,
+  'Release-production' => :release,
 }
 
 def flutter_root

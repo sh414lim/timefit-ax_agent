@@ -466,6 +466,40 @@ void main() {
   });
 
   test(
+    'production chat requires a fixed public origin and production Auth',
+    () {
+      AuthenticatedChatConfiguration production({
+        String auth = 'https://xzcvgxnhospcedeebnsf.supabase.co',
+        String chat = 'https://ax.release.example.test',
+        bool useDirectory = false,
+        bool useProductionAuthForStaging = false,
+      }) => AuthenticatedChatConfiguration(
+        environment: AppEnvironment.production,
+        supabaseOrigin: Uri.parse(auth),
+        publishableKey: 'sb_publishable_synthetic_public_fixture',
+        chatOrigin: Uri.parse(chat),
+        useDirectory: useDirectory,
+        useProductionAuthForStaging: useProductionAuthForStaging,
+      );
+
+      expect(production().isolatedStorageNamespace, isNull);
+      for (final rejected in [
+        () => production(auth: 'https://auth.qa.example.test'),
+        () => production(chat: 'https://timefit-ax-qa.tailc4937a.ts.net'),
+        () => production(chat: 'https://macmini.tailc4937a.ts.net'),
+        () => production(chat: 'https://timefit-omega.vercel.app'),
+        () => production(chat: 'https://127.0.0.1'),
+        () => production(chat: 'https://timefit-ax.internal'),
+        () => production(chat: 'https://ax.release.example.test/v1'),
+        () => production(useDirectory: true),
+        () => production(useProductionAuthForStaging: true),
+      ]) {
+        expect(rejected, throwsFormatException);
+      }
+    },
+  );
+
+  test(
     'strict authority rejects forged binding, extra fields and noninteger revisions',
     () {
       VerifiedChatGrant decode(Map<String, dynamic> value) =>
