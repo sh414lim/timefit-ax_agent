@@ -18,7 +18,7 @@ class MessageBubble extends StatelessWidget {
     this.axBranding = false,
     this.hologram = false,
     this.requestStage,
-    this.isDispatching = false,
+    this.showDispatchInReply = false,
     this.isOffline = false,
     super.key,
   });
@@ -27,7 +27,7 @@ class MessageBubble extends StatelessWidget {
   final bool axBranding;
   final bool hologram;
   final AxRequestStage? requestStage;
-  final bool isDispatching;
+  final bool showDispatchInReply;
   final bool isOffline;
   final Future<bool> Function(String clientMessageId)? onRetry;
 
@@ -205,13 +205,13 @@ class MessageBubble extends StatelessWidget {
       AxRequestStage.uncertain => true,
       _ => message.deliveryState == MessageDeliveryState.sent,
     };
-    final String label = switch (message.deliveryState) {
+    final String? label = switch (message.deliveryState) {
       _ when message.requestStatus == ChatRequestStatus.inputRejected =>
         '메시지가 전송 가능한 크기를 넘었습니다.',
       _ when failure => '전송 실패',
       _ when received => '전송됨',
       _ when unknown => '전송 확인 필요',
-      _ when isDispatching => '보내는 중',
+      _ when showDispatchInReply => null,
       MessageDeliveryState.pending when isOffline => '연결되면 보낼게요',
       _ => DeliveryBadge(state: message.deliveryState).label,
     };
@@ -221,8 +221,8 @@ class MessageBubble extends StatelessWidget {
         ? style.warningText
         : style.muted;
     return Semantics(
-      liveRegion: !received,
-      label: '내 메시지, ${message.body}, $label',
+      liveRegion: !received && label != null,
+      label: '내 메시지, ${message.body}${label == null ? '' : ', $label'}',
       excludeSemantics: true,
       child: Align(
         alignment: AlignmentDirectional.centerEnd,
@@ -257,14 +257,15 @@ class MessageBubble extends StatelessWidget {
                       style: style.type(15, 23, weight: 600, tracking: -.1),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(2, 5, 2, 0),
-                    child: Text(
-                      label,
-                      style: style.type(12, 22, color: labelColor),
-                      textAlign: TextAlign.end,
+                  if (label != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(2, 5, 2, 0),
+                      child: Text(
+                        label,
+                        style: style.type(12, 22, color: labelColor),
+                        textAlign: TextAlign.end,
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
