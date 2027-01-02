@@ -9,6 +9,7 @@ typedef OpenGrounding =
 enum ChatRequestStatus {
   inputRejected,
   deliveryDeferred,
+  deliveryFailed,
   responsePending,
   providerRejected,
   dispatchUnknown,

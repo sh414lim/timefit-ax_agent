@@ -22,6 +22,7 @@ class AxHologramComposer extends StatelessWidget {
     this.onChanged,
     this.formatters,
     this.accessories = const [],
+    this.scrollAccessories = false,
     this.editorKey,
     this.sendKey,
     super.key,
@@ -40,6 +41,7 @@ class AxHologramComposer extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final List<TextInputFormatter>? formatters;
   final List<Widget> accessories;
+  final bool scrollAccessories;
   final Key? editorKey;
   final Key? sendKey;
 
@@ -79,7 +81,18 @@ class AxHologramComposer extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ...accessories,
+            if (scrollAccessories && accessories.isNotEmpty)
+              Flexible(
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: accessories,
+                  ),
+                ),
+              )
+            else
+              ...accessories,
             ListenableBuilder(
               listenable: focusNode,
               builder: (context, child) => DecoratedBox(

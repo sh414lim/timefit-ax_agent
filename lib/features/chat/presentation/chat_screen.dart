@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -40,6 +42,7 @@ class ChatScreen extends StatefulWidget {
     this.activeDispatch,
     this.requestProgress,
     this.onCheckRequestStatus,
+    this.onLookupRequestStatus,
     this.onOpenGrounding,
     this.axBranding = false,
     this.hologram = false,
@@ -66,6 +69,7 @@ class ChatScreen extends StatefulWidget {
     this.activeDispatch,
     this.requestProgress,
     this.onCheckRequestStatus,
+    this.onLookupRequestStatus,
     this.onOpenGrounding,
     this.axBranding = false,
     this.hologram = false,
@@ -95,6 +99,7 @@ class ChatScreen extends StatefulWidget {
   /// Look up the same request without submitting it again. Return true only
   /// after obtaining authoritative newer state for the caller to present.
   final Future<bool> Function(AxRequestProgress)? onCheckRequestStatus;
+  final Future<bool> Function(String requestId)? onLookupRequestStatus;
   final OpenGrounding? onOpenGrounding;
   final bool axBranding;
   final bool hologram;
@@ -110,12 +115,14 @@ class _ChatScreenState extends State<ChatScreen> {
   late Stream<List<ChatMessage>> _messages = _resolveMessages();
   HistoryController? _historyController;
   ChatConnectionController? _connectionController;
+  AxRequestProgress? _requestProgress;
 
   @override
   void initState() {
     super.initState();
     _bindHistoryController();
     _bindConnectionController();
+    _updateRequestProgress();
     widget.activeDispatch?.addListener(_handleActiveDispatch);
   }
 
@@ -137,6 +144,25 @@ class _ChatScreenState extends State<ChatScreen> {
     if (oldWidget.connectionController != widget.connectionController) {
       _bindConnectionController();
     }
+    if (oldWidget.requestProgress != widget.requestProgress ||
+        oldWidget.conversationId != widget.conversationId) {
+      _updateRequestProgress();
+    }
+  }
+
+  void _updateRequestProgress() {
+    final entry = widget.requestProgress;
+    final previous = _requestProgress;
+    _requestProgress = switch (entry) {
+      null => null,
+      _ when entry.conversationId != widget.conversationId =>
+        previous?.conversationId == widget.conversationId ? previous : null,
+      _
+          when previous?.requestId == entry.requestId &&
+              previous?.conversationId == entry.conversationId =>
+        previous!.apply(entry),
+      _ => entry,
+    };
   }
 
   void _bindHistoryController() {
@@ -182,13 +208,14 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     final ComposerController? composer = _matchingComposer;
     final visual = TimeFitConversationVisual.of(context);
-    final MediaQueryData mediaQuery = MediaQuery.of(context);
+    final bool hasKeyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
     final bool hasVisibleConnectionBanner =
         _connectionController?.state.showBanner ?? false;
     final bool constrainedKeyboardLayout =
         widget.compactKeyboardLayout ||
-        (hasVisibleConnectionBanner && mediaQuery.viewInsets.bottom > 0);
+        (hasVisibleConnectionBanner && hasKeyboard);
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       backgroundColor: widget.hologram
           ? AxHologramStyle.of(context).canvas
           : widget.axBranding
@@ -216,55 +243,69 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
       body: SafeArea(
-        child: hasVisibleConnectionBanner && mediaQuery.viewInsets.bottom > 0
-            ? _buildScrollableConstrainedBody(
-                composer: composer,
-                compactKeyboardLayout: constrainedKeyboardLayout,
-              )
-            : _buildStandardBody(
-                composer: composer,
-                compactKeyboardLayout: constrainedKeyboardLayout,
-              ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact =
+                constrainedKeyboardLayout ||
+                (hasKeyboard && constraints.maxHeight < 230);
+            final double composerHeight = hasKeyboard
+                ? math.min(
+                    constraints.maxHeight,
+                    math.max(
+                      compact
+                          ? 96
+                          : widget.hologram
+                          ? 126
+                          : 164,
+                      constraints.maxHeight * .54,
+                    ),
+                  )
+                : double.infinity;
+            return Column(
+              children: [
+                Expanded(child: _buildTimeline(hasKeyboard)),
+                if (widget.status == ChatScreenStatus.ready && composer != null)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: composerHeight),
+                    child: _buildComposer(composer, compact, hasKeyboard),
+                  ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
 
-  Widget _buildStandardBody({
-    required ComposerController? composer,
-    required bool compactKeyboardLayout,
-  }) => Column(
-    children: <Widget>[
-      _buildConnectionBanner(),
-      if (widget.localModeLabel case final label?) _LocalModeChip(label: label),
-      Expanded(child: _buildStableBody()),
-      if (widget.status == ChatScreenStatus.ready && composer != null)
-        _buildComposer(composer, compactKeyboardLayout),
-    ],
-  );
-
-  Widget _buildScrollableConstrainedBody({
-    required ComposerController? composer,
-    required bool compactKeyboardLayout,
-  }) => LayoutBuilder(
-    builder: (BuildContext context, BoxConstraints constraints) {
-      final double messageViewport = (constraints.maxHeight * 0.25).clamp(
-        48,
-        160,
-      );
-      return SingleChildScrollView(
-        key: const ValueKey<String>('connection-keyboard-scroll'),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            _buildConnectionBanner(),
-            SizedBox(height: messageViewport, child: _buildStableBody()),
-            if (widget.status == ChatScreenStatus.ready && composer != null)
-              _buildComposer(composer, compactKeyboardLayout),
-          ],
-        ),
-      );
-    },
-  );
+  Widget _buildTimeline(bool hasKeyboard) {
+    final connection = _connectionController;
+    final showBanner = connection?.state.showBanner == true;
+    final label = widget.localModeLabel;
+    final status = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showBanner) _buildConnectionBanner(),
+        if (label != null) _LocalModeChip(label: label),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => Column(
+        children: [
+          if (showBanner || label != null)
+            if (hasKeyboard)
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(0, constraints.maxHeight - 56),
+                ),
+                child: SingleChildScrollView(primary: false, child: status),
+              )
+            else
+              status,
+          Expanded(child: _buildStableBody()),
+        ],
+      ),
+    );
+  }
 
   Widget _buildConnectionBanner() {
     if (_connectionController case final controller?) {
@@ -279,6 +320,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget _buildComposer(
     ComposerController composer,
     bool compactKeyboardLayout,
+    bool scrollAccessories,
   ) => KeyedSubtree(
     key: _composerKey,
     child: ChatComposer(
@@ -288,6 +330,7 @@ class _ChatScreenState extends State<ChatScreen> {
       onOpenAttachment: widget.onOpenAttachment,
       isSelectingAttachments: widget.isSelectingAttachments,
       compactKeyboardLayout: compactKeyboardLayout,
+      scrollAccessories: scrollAccessories,
       savesLocallyOnly: widget.savesLocallyOnly,
       axBranding: widget.axBranding,
       hologram: widget.hologram,
@@ -333,12 +376,13 @@ class _ChatScreenState extends State<ChatScreen> {
                 icon: AxGlyph.message,
               );
             }
-            final progress = widget.requestProgress;
-            final scopedProgress =
-                progress != null &&
-                    progress.conversationId == widget.conversationId
-                ? progress
+            final providedProgress = widget.requestProgress;
+            final progress = widget.hologram
+                ? _requestProgress
+                : providedProgress?.conversationId == widget.conversationId
+                ? providedProgress
                 : null;
+            final connection = _connectionController?.state;
             final list = MessageList(
               key: ValueKey<String>(
                 'message-list-${widget.conversationId ?? 'direct'}',
@@ -346,15 +390,15 @@ class _ChatScreenState extends State<ChatScreen> {
               messages: ordered,
               axBranding: widget.axBranding,
               hologram: widget.hologram,
-              requestProgress: widget.hologram ? scopedProgress : null,
-              showOnlineQueue:
-                  widget.activeDispatch != null &&
-                  _connectionController?.state.rpcAvailable == true,
-              activeDispatchId:
-                  _connectionController?.state.rpcAvailable == true
-                  ? widget.activeDispatch?.value
-                  : null,
+              requestProgress: widget.hologram ? progress : null,
+              isOffline:
+                  connection != null &&
+                  !connection.rpcAvailable &&
+                  (connection.phase == ChatConnectionPhase.disconnected ||
+                      connection.phase == ChatConnectionPhase.polling),
+              activeDispatchId: widget.activeDispatch?.value,
               onCheckRequestStatus: widget.onCheckRequestStatus,
+              onLookupRequestStatus: widget.onLookupRequestStatus,
               onOpenGrounding: _connectionController?.state.showBanner == true
                   ? null
                   : widget.onOpenGrounding,
@@ -369,7 +413,7 @@ class _ChatScreenState extends State<ChatScreen> {
             return Column(
               children: <Widget>[
                 Expanded(child: list),
-                if (scopedProgress case final entry?
+                if (progress case final entry?
                     when ordered.any(
                       (message) =>
                           message.isMine &&
@@ -386,9 +430,8 @@ class _ChatScreenState extends State<ChatScreen> {
                     AxRequestStage.deliveryUnknown => const AxRequestNotice(
                       '전송 여부를 확인할 수 없어요',
                     ),
-                    AxRequestStage.failed => const AxRequestNotice(
-                      '답변을 받지 못했어요',
-                    ),
+                    AxRequestStage.failed || AxRequestStage.responseFailed =>
+                      const AxRequestNotice('답변을 받지 못했어요'),
                     AxRequestStage.completed => const SizedBox.shrink(),
                   },
               ],

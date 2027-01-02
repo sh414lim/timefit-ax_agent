@@ -99,6 +99,8 @@ void main() {
     final messages = StreamController<List<ChatMessage>>(sync: true);
     final active = ValueNotifier<String?>(null);
     final connection = ChatConnectionController(onRetry: () async {});
+    final check = Completer<bool>();
+    final checked = <String>[];
     final semantics = tester.ensureSemantics();
     addTearDown(messages.close);
     addTearDown(active.dispose);
@@ -132,6 +134,10 @@ void main() {
             axBranding: true,
             connectionController: connection,
             activeDispatch: active,
+            onLookupRequestStatus: (id) {
+              checked.add(id);
+              return check.future;
+            },
           ),
         ),
       ),
@@ -147,23 +153,16 @@ void main() {
       await showScreen(reduceMotion: false);
       messages.add([request()]);
       await tester.pump();
-      expect(advance, findsOneWidget);
-      expect(status, findsOneWidget);
-      expect(find.text('전송 대기 중'), findsNothing);
-      expect(
-        tester.getTopLeft(find.text('답변 준비 중')).dx,
-        lessThan(tester.getTopLeft(find.text('질문')).dx),
-      );
-      final movingDots = dots();
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(dots(), isNot(movingDots));
+      expect(advance, findsNothing);
+      expect(status, findsNothing);
+      expect(find.text('전송 대기 중'), findsOneWidget);
 
-      // The durable marker and active transport refer to the same bubble.
-      final element = tester.element(advance);
+      // The dispatch marker alone does not establish a server receipt.
       active.value = requestId;
       messages.add([request(status: ChatRequestStatus.dispatchUnknown)]);
       await tester.pump();
-      expect(tester.element(advance), same(element));
+      expect(find.text('보내는 중'), findsOneWidget);
+      expect(advance, findsNothing);
       active.value = null;
       final accepted = request(
         status: ChatRequestStatus.responsePending,
@@ -172,12 +171,34 @@ void main() {
       );
       messages.add([accepted]);
       await tester.pump();
-      expect(tester.element(advance), same(element));
+      expect(advance, findsOneWidget);
       expect(status, findsOneWidget);
-      await showScreen(reduceMotion: true);
-      final stillDots = dots();
+      expect(find.text('전송됨'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('답변을 준비하고 있어요')).dx,
+        lessThan(tester.getTopLeft(find.text('질문')).dx),
+      );
+      final movingDots = dots();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(dots(), stillDots);
+      expect(dots(), isNot(movingDots));
+
+      await showScreen(reduceMotion: true);
+      expect(dots(), isEmpty);
+      expect(status, findsOneWidget);
+      messages.add([
+        request(
+          status: ChatRequestStatus.dispatchUnknown,
+          delivery: MessageDeliveryState.sent,
+          sequence: 1,
+        ),
+      ]);
+      await tester.pump();
+      expect(advance, findsNothing);
+      expect(find.text('답변 결과를 확인할 수 없어요'), findsOneWidget);
+      await tester.tap(find.text('결과 확인'));
+      await tester.pump();
+      expect(checked, [requestId]);
+      expect(find.text('같은 요청의 답변을 확인하고 있어요.'), findsOneWidget);
 
       final grounded = ChatMessage(
         clientMessageId: 'grounded-reply',
@@ -189,15 +210,13 @@ void main() {
         groundingRequestId: requestId,
       );
       messages.add([accepted, grounded]);
+      check.complete(true);
       await tester.pumpAndSettle();
       expect(advance, findsNothing);
       expect(status, findsNothing);
       expect(find.byType(GroundingResult), findsOneWidget);
 
-      messages.add([request(status: ChatRequestStatus.dispatchUnknown)]);
-      await tester.pump();
-      expect(advance, findsNothing);
-      expect(find.text('답변 결과를 확인할 수 없어요.'), findsOneWidget);
+      expect(find.text('결과 확인'), findsNothing);
       connection.update(
         phase: ChatConnectionPhase.disconnected,
         rpcAvailable: false,
@@ -205,7 +224,7 @@ void main() {
       messages.add([request()]);
       await tester.pump();
       expect(advance, findsNothing);
-      expect(find.text('전송 대기 중'), findsOneWidget);
+      expect(find.text('연결되면 보낼게요'), findsOneWidget);
     } finally {
       semantics.dispose();
       await tester.pumpWidget(const SizedBox.shrink());

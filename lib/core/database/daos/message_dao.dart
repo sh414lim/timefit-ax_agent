@@ -130,11 +130,10 @@ class MessageDao extends DatabaseAccessor<AppDatabase> with _$MessageDaoMixin {
   Stream<List<LocalMessage>> watchTimeline(String conversationId) =>
       _timeline(conversationId).watch();
 
-  Selectable<({LocalMessage message, String? errorCode})> productionTimeline(
-    String conversationId,
-  ) =>
+  Selectable<({LocalMessage message, String? errorCode, String? commandState})>
+  productionTimeline(String conversationId) =>
       customSelect(
-        '''SELECT m.*, o.last_error_code AS chat_error_code
+        '''SELECT m.*, o.last_error_code AS chat_error_code, o.state AS chat_command_state
        FROM local_messages m
        LEFT JOIN outbox_commands o
          ON o.id = m.local_id
@@ -150,6 +149,7 @@ class MessageDao extends DatabaseAccessor<AppDatabase> with _$MessageDaoMixin {
         (row) => (
           message: localMessages.map(row.data),
           errorCode: row.readNullable<String>('chat_error_code'),
+          commandState: row.readNullable<String>('chat_command_state'),
         ),
       );
 

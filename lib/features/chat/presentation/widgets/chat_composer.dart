@@ -16,6 +16,7 @@ class ChatComposer extends StatefulWidget {
     this.onOpenAttachment,
     this.isSelectingAttachments = false,
     this.compactKeyboardLayout = false,
+    this.scrollAccessories = false,
     this.savesLocallyOnly = false,
     this.axBranding = false,
     this.hologram = false,
@@ -28,6 +29,7 @@ class ChatComposer extends StatefulWidget {
   final void Function(String localId)? onOpenAttachment;
   final bool isSelectingAttachments;
   final bool compactKeyboardLayout;
+  final bool scrollAccessories;
   final bool savesLocallyOnly;
   final bool axBranding;
   final bool hologram;
@@ -227,6 +229,7 @@ class _ChatComposerState extends State<ChatComposer> {
           attachmentPending: widget.isSelectingAttachments,
           sending: controller.isSubmitting,
           oneLine: useCompactInput,
+          scrollAccessories: widget.scrollAccessories,
           onChanged: controller.updateDraft,
           formatters: const [
             _RuneLengthLimitingFormatter(ComposerController.maximumLength),
@@ -244,6 +247,16 @@ class _ChatComposerState extends State<ChatComposer> {
         ),
       );
     }
+    final keyboardAccessories = [
+      ...attachmentRows,
+      if (controller.showCounter)
+        Text(
+          '${controller.characterCount}/${ComposerController.maximumLength}',
+          textAlign: TextAlign.end,
+        ),
+      if (inputError != null)
+        Semantics(liveRegion: true, child: Text(inputError)),
+    ];
     return SafeArea(
       top: false,
       child: Material(
@@ -264,7 +277,18 @@ class _ChatComposerState extends State<ChatComposer> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                ...attachmentRows,
+                if (widget.scrollAccessories && keyboardAccessories.isNotEmpty)
+                  Flexible(
+                    child: SingleChildScrollView(
+                      primary: false,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: keyboardAccessories,
+                      ),
+                    ),
+                  )
+                else if (!widget.scrollAccessories)
+                  ...attachmentRows,
                 Row(
                   key: const ValueKey<String>('composer-input-row'),
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -341,10 +365,14 @@ class _ChatComposerState extends State<ChatComposer> {
                             focusedBorder: widget.axBranding
                                 ? visual.fieldBorder
                                 : null,
-                            counterText: controller.showCounter
+                            counterText:
+                                !widget.scrollAccessories &&
+                                    controller.showCounter
                                 ? '${controller.characterCount}/${ComposerController.maximumLength}'
                                 : '',
-                            errorText: inputError,
+                            errorText: widget.scrollAccessories
+                                ? null
+                                : inputError,
                           ),
                         ),
                       ),

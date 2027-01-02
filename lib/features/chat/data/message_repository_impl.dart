@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart';
+
 import '../../../core/database/app_database.dart';
 import '../../../core/database/local_repository_session.dart';
 import '../domain/chat_message.dart';
@@ -20,7 +24,11 @@ final class MessageRepositoryImpl implements MessageRepository {
   List<ChatMessage> _map(List<LocalMessage> rows) =>
       List.unmodifiable(rows.map(_mapMessage));
 
-  ChatMessage _mapMessage(LocalMessage row, [String? errorCode]) {
+  ChatMessage _mapMessage(
+    LocalMessage row, [
+    String? errorCode,
+    String? commandState,
+  ]) {
     final grounded =
         row.senderKind == 'system' &&
         row.messageKind == 'system' &&
@@ -33,8 +41,23 @@ final class MessageRepositoryImpl implements MessageRepository {
       isMine: row.senderKind == 'user',
       deliveryState: MessageDeliveryState.values.byName(row.deliveryState),
       groundingRequestId: grounded ? row.bodyText : null,
-      requestStatus: switch (errorCode) {
+      requestStatus: _requestStatus(errorCode, commandState),
+    );
+  }
+
+  List<ChatMessage> _mapProduction(
+    List<({LocalMessage message, String? errorCode, String? commandState})>
+    rows,
+  ) => List.unmodifiable(
+    rows.map(
+      (row) => _mapMessage(row.message, row.errorCode, row.commandState),
+    ),
+  );
+  static ChatRequestStatus? _requestStatus(String? code, String? state) =>
+      switch (code) {
         'production_message_invalid' => ChatRequestStatus.inputRejected,
+        'production_transport_unavailable' when state == 'failed_permanent' =>
+          ChatRequestStatus.deliveryFailed,
         'production_transport_unavailable' =>
           ChatRequestStatus.deliveryDeferred,
         'production_response_pending' => ChatRequestStatus.responsePending,
@@ -45,15 +68,72 @@ final class MessageRepositoryImpl implements MessageRepository {
         'production_model_provider_mismatch_after_dispatch' =>
           ChatRequestStatus.dispatchUnknown,
         _ => null,
-      },
-    );
+      };
+
+  Future<bool> checkRequestStatus(
+    String conversationId,
+    String requestId, {
+    required Future<void> Function() wake,
+  }) async {
+    if (!showProductionOutcomes) return false;
+    final now = DateTime.now().toUtc();
+    final select = _database.select(_database.outboxCommands)
+      ..where(
+        (row) =>
+            row.id.equals(requestId) &
+            row.clientRequestId.equals(requestId) &
+            row.aggregateId.equals(conversationId) &
+            row.commandType.equals('local_send_text_v1'),
+      );
+    final scheduled = await _session.write(_database, () async {
+      final row = await select.getSingleOrNull();
+      if (row == null ||
+          _requestStatus(row.lastErrorCode, row.state) !=
+              ChatRequestStatus.dispatchUnknown) {
+        return false;
+      }
+      if (row.state == 'running') return true;
+      if (!const {'completed', 'queued', 'retry_wait'}.contains(row.state)) {
+        return false;
+      }
+      // Retain a durable dispatch fence. The production worker will look up
+      // this exact request and must not send it if the lookup comes back empty.
+      await (_database.update(
+        _database.outboxCommands,
+      )..where((candidate) => candidate.id.equals(requestId))).write(
+        OutboxCommandsCompanion(
+          state: const Value('retry_wait'),
+          nextAttemptAt: Value(now),
+          lastErrorCode: const Value('production_outcome_unknown'),
+          updatedAt: Value(now),
+        ),
+      );
+      return true;
+    });
+    if (!scheduled) return false;
+    final result = _session
+        .watch(select.watchSingleOrNull)
+        .firstWhere(
+          (row) =>
+              row == null ||
+              (row.state != 'running' &&
+                  (row.state == 'completed' ||
+                      row.state == 'failed_permanent' ||
+                      row.state == 'cancelled' ||
+                      row.nextAttemptAt.isAfter(now))),
+        )
+        .timeout(const Duration(seconds: 28), onTimeout: () => null);
+    // A wake can fail while the automatic worker still recovers the turn.
+    // Only the persisted outcome resolves the check.
+    unawaited(Future<void>.sync(wake).onError((Object _, StackTrace _) {}));
+    final row = await result;
+    return row != null &&
+        (row.lastErrorCode == 'production_response_pending' ||
+            (row.state == 'completed' &&
+                _requestStatus(row.lastErrorCode, row.state) !=
+                    ChatRequestStatus.dispatchUnknown));
   }
 
-  List<ChatMessage> _mapProduction(
-    List<({LocalMessage message, String? errorCode})> rows,
-  ) => List.unmodifiable(
-    rows.map((row) => _mapMessage(row.message, row.errorCode)),
-  );
   @override
   Future<List<ChatMessage>> readCachedMessages(String conversationId) =>
       _session.read(

@@ -48,7 +48,7 @@ class AxPreparingReply extends StatefulWidget {
 }
 
 class _AxPreparingReplyState extends State<AxPreparingReply>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final _cycle = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1200),
@@ -56,10 +56,27 @@ class _AxPreparingReplyState extends State<AxPreparingReply>
   bool _animate = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _updateAnimation(WidgetsBinding.instance.lifecycleState);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (mounted) setState(() => _updateAnimation(state));
+  }
+
+  void _updateAnimation(AppLifecycleState? lifecycle) {
     _animate =
-        !MediaQuery.disableAnimationsOf(context) && TickerMode.of(context);
+        !MediaQuery.disableAnimationsOf(context) &&
+        TickerMode.of(context) &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
     if (_animate && !_cycle.isAnimating) {
       _cycle.repeat();
     } else if (!_animate) {
@@ -69,6 +86,7 @@ class _AxPreparingReplyState extends State<AxPreparingReply>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _cycle.dispose();
     super.dispose();
   }
@@ -98,30 +116,30 @@ class _AxPreparingReplyState extends State<AxPreparingReply>
                 spacing: 9,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text('답변 준비 중', style: style.type(13, 18)),
-                  AnimatedBuilder(
-                    animation: _cycle,
-                    builder: (context, child) => Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 4,
-                      children: [
-                        for (var index = 0; index < 3; index++)
-                          Opacity(
-                            opacity:
-                                !_animate || (_cycle.value * 3).floor() == index
-                                ? 1
-                                : .4,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: style.accent,
-                                shape: BoxShape.circle,
+                  Text('답변을 준비하고 있어요', style: style.type(13, 18)),
+                  if (_animate)
+                    AnimatedBuilder(
+                      animation: _cycle,
+                      builder: (context, child) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 4,
+                        children: [
+                          for (var index = 0; index < 3; index++)
+                            Opacity(
+                              opacity: (_cycle.value * 3).floor() == index
+                                  ? 1
+                                  : .4,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: style.accent,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const SizedBox.square(dimension: 4),
                               ),
-                              child: const SizedBox.square(dimension: 4),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -137,39 +155,34 @@ class AxReplyProgress extends StatelessWidget {
     required this.stage,
     this.onCheckStatus,
     this.onRetry,
+    this.partialReply,
     super.key,
   });
 
   final AxRequestStage stage;
   final Future<bool> Function()? onCheckStatus;
   final Future<bool> Function()? onRetry;
+  final String? partialReply;
 
   @override
   Widget build(BuildContext context) {
     final style = AxHologramStyle.of(context);
     return switch (stage) {
-      AxRequestStage.accepted => AxReplyLayout(
-        child: Semantics(
-          liveRegion: true,
-          child: DecoratedBox(
+      AxRequestStage.accepted => const AxPreparingReply(),
+      AxRequestStage.providerStarted => AxReplyLayout(
+        child: switch (partialReply) {
+          final text? when text.trim().isNotEmpty => DecoratedBox(
             decoration: BoxDecoration(
               color: style.fill,
-              borderRadius: const BorderRadiusDirectional.only(
-                topStart: Radius.circular(5),
-                topEnd: Radius.circular(15),
-                bottomStart: Radius.circular(15),
-                bottomEnd: Radius.circular(15),
-              ),
+              borderRadius: BorderRadius.circular(15),
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-              child: Text('답변을 기다리고 있어요', style: style.type(14, 20)),
+              child: Text(text, style: style.type(14, 22)),
             ),
           ),
-        ),
-      ),
-      AxRequestStage.providerStarted => const AxReplyLayout(
-        child: _WritingPanel(),
+          _ => const _WritingPanel(),
+        },
       ),
       AxRequestStage.deliveryUnknown ||
       AxRequestStage.failed => _AxDeliveryNotice(
@@ -178,7 +191,8 @@ class AxReplyProgress extends StatelessWidget {
         onCheckStatus: onCheckStatus,
         onRetry: onRetry,
       ),
-      AxRequestStage.uncertain => AxReplyLayout(
+      AxRequestStage.uncertain ||
+      AxRequestStage.responseFailed => AxReplyLayout(
         child: _AxDeliveryNotice(
           key: ValueKey(stage),
           stage: stage,
@@ -233,27 +247,34 @@ class _AxDeliveryNoticeState extends State<_AxDeliveryNotice> {
     final style = AxHologramStyle.of(context);
     final bool failed = widget.stage == AxRequestStage.failed;
     final bool deliveryUnknown = widget.stage == AxRequestStage.deliveryUnknown;
+    final bool responseFailed = widget.stage == AxRequestStage.responseFailed;
     final action = failed ? widget.onRetry : widget.onCheckStatus;
-    final color = failed ? style.failureText : style.warningText;
+    final color = failed || responseFailed
+        ? style.failureText
+        : style.warningText;
     final title = failed
         ? '메시지를 보내지 못했어요'
         : deliveryUnknown
         ? '전송 여부를 확인할 수 없어요'
-        : '답변 여부를 확인할 수 없어요';
+        : responseFailed
+        ? '답변을 받지 못했어요'
+        : '답변 결과를 확인할 수 없어요';
     final String? detail;
     if (failed) {
       detail = _stillUnconfirmed
           ? '다시 보내지 못했어요. 잠시 후 다시 시도해 주세요.'
           : '서버로 전송되지 않았어요.';
+    } else if (_pending) {
+      detail = '같은 요청의 답변을 확인하고 있어요.';
     } else if (_stillUnconfirmed) {
       detail = deliveryUnknown ? '아직 전송 여부를 확인할 수 없어요.' : '아직 답변을 확인할 수 없어요.';
     } else {
-      detail = action == null ? null : '같은 메시지의 상태를 다시 확인할 수 있어요.';
+      detail = action == null ? null : '같은 요청의 답변을 다시 확인할 수 있어요.';
     }
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: failed ? style.failureFill : style.warningFill,
+        color: failed || responseFailed ? style.failureFill : style.warningFill,
         borderRadius: BorderRadius.circular(15),
       ),
       padding: const EdgeInsets.all(13),
@@ -268,7 +289,7 @@ class _AxDeliveryNoticeState extends State<_AxDeliveryNotice> {
               spacing: 7,
               children: [
                 AxHologramIcon(
-                  failed ? AxGlyph.alert : AxGlyph.unknown,
+                  failed || responseFailed ? AxGlyph.alert : AxGlyph.unknown,
                   size: 17,
                   color: color,
                 ),
@@ -283,7 +304,7 @@ class _AxDeliveryNoticeState extends State<_AxDeliveryNotice> {
           ),
           if (detail != null)
             Semantics(
-              liveRegion: _stillUnconfirmed,
+              liveRegion: _pending || _stillUnconfirmed,
               child: Text(detail, style: style.type(13, 22, color: color)),
             ),
           if (action != null)
@@ -309,7 +330,7 @@ class _AxDeliveryNoticeState extends State<_AxDeliveryNotice> {
                             : '다시 보내기'
                       : _pending
                       ? '확인 중…'
-                      : '상태 확인',
+                      : '결과 확인',
                   style: style.type(13, 18, weight: 700, color: color),
                 ),
               ),

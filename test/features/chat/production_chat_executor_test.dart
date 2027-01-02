@@ -396,6 +396,79 @@ void main() {
   });
 
   test(
+    'manual result check recovers the original request without sending',
+    () async {
+      api.result = turn('dispatch_unknown');
+      await worker().wake();
+      final repository = MessageRepositoryImpl(
+        database: db,
+        showProductionOutcomes: true,
+      );
+      addTearDown(repository.dispose);
+      Future<void> wake() {
+        now = DateTime.now().toUtc();
+        return worker().wake();
+      }
+
+      expect(
+        await repository.checkRequestStatus(
+          'another-room',
+          requestId,
+          wake: wake,
+        ),
+        isFalse,
+      );
+      expect(api.lookups, 1);
+
+      api.result = null;
+      expect(
+        await repository.checkRequestStatus(
+          conversationId,
+          requestId,
+          wake: wake,
+        ),
+        isFalse,
+      );
+      expect(api.lookups, 2);
+      expect(api.sends, 0);
+      expect((await db.outboxDao.getAll()).single.id, requestId);
+      expect(
+        (await repository.readCachedMessages(
+          conversationId,
+        )).single.requestStatus,
+        ChatRequestStatus.dispatchUnknown,
+      );
+
+      api.result = turn('complete');
+      expect(
+        await repository.checkRequestStatus(
+          conversationId,
+          requestId,
+          wake: wake,
+        ),
+        isTrue,
+      );
+      expect(
+        await repository.checkRequestStatus(
+          conversationId,
+          requestId,
+          wake: wake,
+        ),
+        isFalse,
+      );
+      final messages = await repository.readCachedMessages(conversationId);
+      expect(messages.map((message) => message.clientMessageId), [
+        requestId,
+        assistantId,
+      ]);
+      expect(messages.map((message) => message.body), ['질문', '답변']);
+      expect(api.lookups, 3);
+      expect(api.sends, 0);
+      expect(await db.outboxDao.getAll(), hasLength(1));
+    },
+  );
+
+  test(
     'authentication loss never clears a prior uncertain dispatch marker',
     () async {
       api.sendFailure = const ProductionChatFailure(

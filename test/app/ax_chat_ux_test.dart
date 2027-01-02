@@ -932,21 +932,32 @@ void main() {
     ];
     final lookup = Completer<bool>();
     final checked = <String>[];
-    Future<void> show(AxRequestStage stage, {bool retry = false}) async {
+    final updates = StreamController<List<ChatMessage>>(sync: true);
+    addTearDown(updates.close);
+    var revision = 0;
+    Future<void> show(
+      AxRequestStage stage, {
+      String? partial,
+      int? atRevision,
+    }) async {
       await tester.pumpWidget(
         MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
           home: ChatScreen(
             title: '매장 운영',
             conversationId: 'room',
-            messages: Stream.value(records),
+            messages: updates.stream,
             composerController: composer,
             hologram: true,
             requestProgress: AxRequestProgress(
               conversationId: 'room',
               requestId: 'request-a',
-              revision: stage.index,
+              revision: atRevision ?? ++revision,
               stage: stage,
-              safeToRetry: retry,
+              partialReply: partial,
             ),
             onCheckRequestStatus: (request) {
               checked.add(request.requestId);
@@ -959,6 +970,8 @@ void main() {
     }
 
     await show(AxRequestStage.deliveryUnknown);
+    updates.add(records);
+    await tester.pumpAndSettle();
     final uncertainty = find.text('전송 여부를 확인할 수 없어요');
     expect(
       tester.getTopLeft(uncertainty).dy,
@@ -969,7 +982,7 @@ void main() {
       lessThan(tester.getTopLeft(find.text('다음 질문')).dy),
     );
     expect(find.text('다시 보내기'), findsNothing);
-    await tester.tap(find.text('상태 확인'));
+    await tester.tap(find.text('결과 확인'));
     await tester.pump();
     expect(find.text('확인 중…'), findsOneWidget);
     lookup.complete(false);
@@ -978,19 +991,34 @@ void main() {
     expect(find.text('아직 전송 여부를 확인할 수 없어요.'), findsOneWidget);
     expect(submitter.retried, isEmpty);
 
-    await show(AxRequestStage.accepted);
-    expect(find.text('답변을 기다리고 있어요'), findsOneWidget);
+    await show(AxRequestStage.accepted, partial: '접수 신호에 붙은 검증되지 않은 내용');
+    expect(find.text('답변을 준비하고 있어요'), findsOneWidget);
+    expect(find.text('접수 신호에 붙은 검증되지 않은 내용'), findsNothing);
     expect(find.text('답변을 작성하고 있어요'), findsNothing);
     await show(AxRequestStage.providerStarted);
     expect(find.text('답변을 작성하고 있어요'), findsOneWidget);
+    await show(AxRequestStage.providerStarted, partial: '실제로 받은 답변 조각');
+    expect(find.text('실제로 받은 답변 조각'), findsOneWidget);
+    await show(AxRequestStage.accepted, atRevision: 2);
+    expect(find.text('실제로 받은 답변 조각'), findsOneWidget);
     await show(AxRequestStage.uncertain);
-    expect(find.text('답변 여부를 확인할 수 없어요'), findsOneWidget);
+    expect(find.text('답변 결과를 확인할 수 없어요'), findsOneWidget);
     expect(find.text('다시 보내기'), findsNothing);
-    await show(AxRequestStage.failed);
-    expect(find.text('다시 보내기'), findsNothing);
-    await show(AxRequestStage.failed, retry: true);
+    updates.add([
+      records.first,
+      ChatMessage(
+        clientMessageId: 'request-b',
+        sequence: null,
+        body: '다음 질문',
+        displayedAt: DateTime(2026, 12, 9),
+        isMine: true,
+        deliveryState: MessageDeliveryState.failed,
+        requestStatus: ChatRequestStatus.deliveryFailed,
+      ),
+    ]);
+    await tester.pumpAndSettle();
     await _tap(tester, find.text('다시 보내기'));
-    expect(submitter.retried, ['request-a']);
+    expect(submitter.retried, ['request-b']);
   });
 }
 

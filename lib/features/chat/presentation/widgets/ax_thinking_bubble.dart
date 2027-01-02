@@ -12,6 +12,7 @@ enum AxRequestStage {
   completed,
   uncertain,
   failed,
+  responseFailed,
 }
 
 /// Presentation-only. A transport must attest providerStarted; local enqueue
@@ -23,6 +24,7 @@ final class AxRequestProgress {
     required this.revision,
     required this.stage,
     this.safeToRetry = false,
+    this.partialReply,
   });
 
   final String conversationId;
@@ -34,10 +36,14 @@ final class AxRequestProgress {
   /// server before exposing a retry.
   final bool safeToRetry;
 
+  /// Text actually received for this request while the provider is working.
+  final String? partialReply;
+
   bool get hasReceipt => switch (stage) {
     AxRequestStage.accepted ||
     AxRequestStage.providerStarted ||
     AxRequestStage.completed ||
+    AxRequestStage.responseFailed ||
     AxRequestStage.uncertain => true,
     AxRequestStage.deliveryUnknown || AxRequestStage.failed => false,
   };
@@ -47,6 +53,7 @@ final class AxRequestProgress {
         requestId != update.requestId ||
         stage == AxRequestStage.completed ||
         stage == AxRequestStage.failed ||
+        stage == AxRequestStage.responseFailed ||
         update.revision <= revision ||
         (hasReceipt && !update.hasReceipt) ||
         (stage == AxRequestStage.uncertain &&

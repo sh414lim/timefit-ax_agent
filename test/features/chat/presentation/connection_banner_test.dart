@@ -398,6 +398,118 @@ void main() {
   );
 
   testWidgets(
+    '320dp hologram keeps the editor and latest reply above the keyboard',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final submitter = _Submitter();
+      final composer = ComposerController(
+        conversationId: 'room',
+        submitter: submitter,
+      );
+      final connection = ChatConnectionController(
+        onRetry: () async {},
+        initialPhase: ChatConnectionPhase.disconnected,
+        rpcAvailable: false,
+      );
+      final scroll = ScrollController();
+      addTearDown(composer.dispose);
+      addTearDown(connection.dispose);
+      addTearDown(scroll.dispose);
+      var attachmentsOpened = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: ChatScreen(
+            title: '연결 상태',
+            conversationId: 'room',
+            axBranding: true,
+            hologram: true,
+            messages: Stream.value([
+              for (var index = 1; index <= 60; index++)
+                ChatMessage(
+                  clientMessageId: 'message-$index',
+                  sequence: index,
+                  body: '채팅 메시지 $index',
+                  displayedAt: DateTime.utc(2026, 12, 1),
+                  isMine: index.isOdd,
+                  deliveryState: MessageDeliveryState.sent,
+                ),
+            ]),
+            composerController: composer,
+            connectionController: connection,
+            scrollController: scroll,
+            onAddAttachment: () => attachmentsOpened++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final field = find.byType(TextField);
+      final send = find.byTooltip('메시지 보내기');
+      final attach = find.byTooltip('첨부 추가');
+      final last = find.text('채팅 메시지 60');
+      final timeline = find.byKey(const ValueKey('message-timeline'));
+      await tester.enterText(field, '첫 줄\n둘째 줄\n' * 9);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(field.hitTestable(), findsOneWidget);
+      expect(send.hitTestable(), findsOneWidget);
+      expect(attach.hitTestable(), findsOneWidget);
+      expect(last.hitTestable(), findsOneWidget);
+      expect(tester.getBottomLeft(send).dy, lessThanOrEqualTo(360));
+      expect(
+        tester.getBottomLeft(last).dy,
+        lessThan(tester.getTopLeft(send).dy),
+      );
+      expect(scroll.position.extentAfter, closeTo(0, 1));
+      await tester.tap(attach);
+      expect(attachmentsOpened, 1);
+
+      scroll.jumpTo(600);
+      await tester.pump();
+      final oldOffset = scroll.offset;
+      final sendBottom = tester.getBottomLeft(send).dy;
+      await tester.drag(timeline, const Offset(0, 80));
+      await tester.pumpAndSettle();
+      expect(scroll.offset, lessThan(oldOffset));
+      expect(tester.getBottomLeft(send).dy, closeTo(sendBottom, 1));
+      final readingOffset = scroll.offset;
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(scroll.offset, closeTo(readingOffset, 1));
+      expect(composer.draft, contains('첫 줄\n둘째 줄'));
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+      await tester.pumpAndSettle();
+      tester.platformDispatcher.textScaleFactorTestValue = 1;
+      connection.update(
+        phase: ChatConnectionPhase.connected,
+        rpcAvailable: true,
+      );
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.enterText(field, 'A');
+      await tester.pumpAndSettle();
+      final initialHeight = tester.getSize(field).height;
+      await tester.enterText(field, '첫 줄\n둘째 줄\n' * 9);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(field).height, greaterThan(initialHeight));
+      expect(last.hitTestable(), findsOneWidget);
+      expect(scroll.position.extentAfter, closeTo(0, 1));
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(submitter.calls, 1);
+      expect(composer.draft, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'keyboard banner layout adapts across height boundary and five attachments',
     (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -502,19 +614,16 @@ void main() {
       expect(tester.takeException(), isNull);
 
       final textField = find.byType(TextField);
-      await tester.drag(
-        find.byKey(const ValueKey<String>('connection-keyboard-scroll')),
-        const Offset(0, -240),
-      );
-      await tester.pump();
       expect(textField.hitTestable(), findsOneWidget);
       await tester.enterText(textField, '첫 줄\n둘째 줄\n' * 10);
       await tester.pump();
 
       expect(tester.takeException(), isNull);
       expect(composer.draft, contains('\n'));
-      expect(find.byTooltip('첨부 추가'), findsOneWidget);
-      expect(find.byTooltip('메시지 보내기'), findsOneWidget);
+      expect(find.byTooltip('첨부 추가').hitTestable(), findsOneWidget);
+      final send = find.byTooltip('메시지 보내기');
+      expect(send.hitTestable(), findsOneWidget);
+      expect(tester.getBottomLeft(send).dy, lessThanOrEqualTo(393 - 216.0));
       expect(find.byTooltip('실패한 첨부 제거'), findsNWidgets(5));
     },
   );

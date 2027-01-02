@@ -34,24 +34,48 @@ class _AuthenticatedChatWorkspaceState
   final _focus = FocusNode();
   final _suggestion = ValueNotifier<AxSuggestion?>(null);
   bool _saving = false;
+  bool _roomOpen = false;
 
   @override
   void initState() {
     super.initState();
-    _draft.addListener(_updateSuggestion);
+    _copyRoomDraft();
+    _draft.addListener(_updateDraft);
+    widget.resources.composer.addListener(_copyRoomDraft);
   }
 
-  void _updateSuggestion() {
+  @override
+  void didUpdateWidget(AuthenticatedChatWorkspace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.resources, widget.resources)) return;
+    oldWidget.resources.composer.removeListener(_copyRoomDraft);
+    _saving = false;
+    _copyRoomDraft();
+    widget.resources.composer.addListener(_copyRoomDraft);
+  }
+
+  void _updateDraft() {
     if (_suggestion.value?.prompt != _draft.text) _suggestion.value = null;
+    widget.resources.composer.updateDraft(_draft.text);
   }
 
-  void _openRoom() {
+  void _copyRoomDraft() {
+    final text = widget.resources.composer.draft;
+    if (_draft.text == text) return;
+    _draft.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  Future<void> _openRoom() async {
     final resources = widget.resources;
-    if (!resources.usable) return;
+    if (!resources.usable || _roomOpen) return;
     final name = widget.organizationName;
     _focus.unfocus();
-    unawaited(
-      ChatSessionOwnedSurfaces.pushOwnedRoute<void>(
+    _roomOpen = true;
+    try {
+      await ChatSessionOwnedSurfaces.pushOwnedRoute<void>(
         context: context,
         route: MaterialPageRoute(
           builder: (roomContext) => ChatScreen.repository(
@@ -61,23 +85,31 @@ class _AuthenticatedChatWorkspaceState
             composerController: resources.composer,
             connectionController: resources.connection,
             activeDispatch: resources.activeDispatch,
+            onLookupRequestStatus: (requestId) =>
+                resources.repository.checkRequestStatus(
+                  resources.grant.scope.conversationId,
+                  requestId,
+                  wake: resources.connection.state.rpcAvailable
+                      ? resources.wake
+                      : resources.reconnect,
+                ),
             onOpenGrounding: resources.openGrounding,
             onBack: () => Navigator.of(roomContext).pop(),
             axBranding: true,
             hologram: true,
           ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _roomOpen = false;
+    }
   }
 
   Future<void> _send() async {
     final resources = widget.resources;
     final composer = resources.composer;
     if (_saving || composer.isSubmitting || !resources.usable) return;
-    final input = _draft.text;
-    if (input.trim().isEmpty) return;
-    composer.updateDraft(input);
+    if (composer.draft.trim().isEmpty) return;
     if (!composer.canSubmit) {
       _showSendError('메시지가 너무 깁니다. 내용을 줄여 주세요.');
       return;
@@ -86,14 +118,20 @@ class _AuthenticatedChatWorkspaceState
     setState(() => _saving = true);
     try {
       await composer.submit();
-      if (!mounted || !resources.usable) return;
-      if (_draft.text == input) _draft.clear();
+      if (!mounted ||
+          !identical(resources, widget.resources) ||
+          !resources.usable)
+        return;
       unawaited(resources.wake());
-      _openRoom();
+      unawaited(_openRoom());
     } on Object {
-      if (mounted) _showSendError('메시지를 저장하지 못했습니다. 다시 시도해 주세요.');
+      if (mounted && identical(resources, widget.resources)) {
+        _showSendError('메시지를 저장하지 못했습니다. 다시 시도해 주세요.');
+      }
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted && identical(resources, widget.resources)) {
+        setState(() => _saving = false);
+      }
     }
   }
 
@@ -123,7 +161,7 @@ class _AuthenticatedChatWorkspaceState
                   title: widget.organizationName,
                   onTap: () {
                     Navigator.of(sheetContext).pop();
-                    _openRoom();
+                    unawaited(_openRoom());
                   },
                 ),
                 TextButton(
@@ -144,6 +182,7 @@ class _AuthenticatedChatWorkspaceState
 
   @override
   void dispose() {
+    widget.resources.composer.removeListener(_copyRoomDraft);
     _draft.dispose();
     _focus.dispose();
     _suggestion.dispose();

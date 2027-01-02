@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 
@@ -24,8 +25,9 @@ class MessageList extends StatefulWidget {
     this.hologram = false,
     this.requestProgress,
     this.activeDispatchId,
-    this.showOnlineQueue = false,
+    this.isOffline = false,
     this.onCheckRequestStatus,
+    this.onLookupRequestStatus,
     this.onOpenGrounding,
     super.key,
   });
@@ -35,8 +37,9 @@ class MessageList extends StatefulWidget {
   final bool hologram;
   final AxRequestProgress? requestProgress;
   final String? activeDispatchId;
-  final bool showOnlineQueue;
+  final bool isOffline;
   final Future<bool> Function(AxRequestProgress)? onCheckRequestStatus;
+  final Future<bool> Function(String requestId)? onLookupRequestStatus;
   final OpenGrounding? onOpenGrounding;
   final ScrollController? scrollController;
   final Future<bool> Function(String clientMessageId)? onRetry;
@@ -54,8 +57,18 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       widget.scrollController ?? ScrollController();
   bool _showNewMessages = false;
   bool _userScrollActive = false;
+  final GlobalKey _viewportKey = GlobalKey();
   final Map<String, GlobalKey> _messageKeys = <String, GlobalKey>{};
-  _VisibleAnchor? _metricAnchor;
+  bool _metricsPending = false;
+
+  bool get _followsLatest =>
+      !_controller.hasClients ||
+      _controller.position.extentAfter <= _latestThreshold;
+
+  bool get _isScrolling =>
+      _userScrollActive ||
+      (_controller.hasClients &&
+          _controller.position.isScrollingNotifier.value);
 
   @override
   void initState() {
@@ -71,22 +84,24 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(MessageList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final bool messagesChanged =
-        !identical(widget.messages, oldWidget.messages) &&
-        widget.messages.isNotEmpty;
+    final bool messagesChanged = !listEquals(
+      widget.messages,
+      oldWidget.messages,
+    );
     final bool historyChanged = widget.historyState != oldWidget.historyState;
     final bool progressChanged =
         widget.requestProgress?.revision !=
             oldWidget.requestProgress?.revision ||
         widget.requestProgress?.requestId !=
-            oldWidget.requestProgress?.requestId;
-    if (!messagesChanged && !historyChanged) {
-      return;
-    }
-    if (!messagesChanged) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _maybeRequestHistory(),
-      );
+            oldWidget.requestProgress?.requestId ||
+        widget.activeDispatchId != oldWidget.activeDispatchId ||
+        widget.isOffline != oldWidget.isOffline;
+    if (!messagesChanged && !progressChanged) {
+      if (historyChanged) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _maybeRequestHistory(),
+        );
+      }
       return;
     }
     final Set<String> oldIdentities = oldWidget.messages
@@ -106,25 +121,18 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
               oldMax == null ||
               message.sequence! > oldMax),
     );
-    final bool wasLatest =
-        !_controller.hasClients ||
-        _controller.position.extentAfter <= _latestThreshold;
-    final _VisibleAnchor? anchor = wasLatest ? null : _captureVisibleAnchor();
-    final bool allowAutoScroll =
-        wasLatest &&
-        !_userScrollActive &&
-        (!_controller.hasClients ||
-            !_controller.position.isScrollingNotifier.value);
+    final bool allowAutoScroll = _followsLatest && !_isScrolling;
+    final _VisibleAnchor? anchor = allowAutoScroll
+        ? null
+        : _captureVisibleAnchor(oldWidget.messages);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_controller.hasClients) return;
-      if (anchor != null) {
-        _restoreAnchor(anchor);
-      }
-      if ((appended || progressChanged) && allowAutoScroll) {
+      if (allowAutoScroll && !_isScrolling) {
         _jumpToLatest();
-      } else if (appended) {
-        setState(() => _showNewMessages = true);
+      } else {
+        if (anchor != null && !_isScrolling) _restoreAnchor(anchor);
+        if (appended) setState(() => _showNewMessages = true);
       }
       final Set<String> current = widget.messages
           .map((ChatMessage message) => message.clientMessageId)
@@ -167,12 +175,18 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
 
   @override
   void didChangeMetrics() {
-    _metricAnchor ??= _captureVisibleAnchor();
+    if (_metricsPending) return;
+    _metricsPending = true;
+    final bool followLatest = _followsLatest && !_isScrolling;
+    final anchor = followLatest ? null : _captureVisibleAnchor(widget.messages);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final _VisibleAnchor? anchor = _metricAnchor;
-      _metricAnchor = null;
-      if (anchor != null && _controller.hasClients) _restoreAnchor(anchor);
+      _metricsPending = false;
+      if (!mounted || !_controller.hasClients || _isScrolling) return;
+      if (followLatest) {
+        _jumpToLatest();
+      } else if (anchor != null) {
+        _restoreAnchor(anchor);
+      }
     });
   }
 
@@ -199,15 +213,20 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     });
   }
 
-  _VisibleAnchor? _captureVisibleAnchor() {
-    for (final ChatMessage message in widget.messages) {
+  _VisibleAnchor? _captureVisibleAnchor(List<ChatMessage> messages) {
+    final viewport = _viewportKey.currentContext?.findRenderObject();
+    if (viewport is! RenderBox || !viewport.hasSize) return null;
+    final top = viewport.localToGlobal(Offset.zero).dy;
+    for (final ChatMessage message in messages) {
       final BuildContext? rowContext =
           _messageKeys[message.clientMessageId]?.currentContext;
       final RenderObject? renderObject = rowContext?.findRenderObject();
-      if (renderObject is! RenderBox || !renderObject.attached) continue;
-      final double y = renderObject.localToGlobal(Offset.zero).dy;
-      if (y + renderObject.size.height >= 0 &&
-          y <= MediaQuery.sizeOf(context).height) {
+      if (renderObject is! RenderBox ||
+          !renderObject.hasSize ||
+          !renderObject.attached)
+        continue;
+      final double y = renderObject.localToGlobal(Offset.zero).dy - top;
+      if (y + renderObject.size.height > 0 && y < viewport.size.height) {
         return _VisibleAnchor(message.clientMessageId, y);
       }
     }
@@ -218,22 +237,39 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     final BuildContext? rowContext =
         _messageKeys[anchor.clientMessageId]?.currentContext;
     final RenderObject? renderObject = rowContext?.findRenderObject();
-    if (renderObject is! RenderBox || !renderObject.attached) return;
-    final double newY = renderObject.localToGlobal(Offset.zero).dy;
-    final double target = (_controller.offset + newY - anchor.globalY).clamp(
+    final viewport = _viewportKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox ||
+        !renderObject.hasSize ||
+        !renderObject.attached ||
+        viewport is! RenderBox)
+      return;
+    final double newY =
+        renderObject.localToGlobal(Offset.zero).dy -
+        viewport.localToGlobal(Offset.zero).dy;
+    final double target = (_controller.offset + newY - anchor.viewportY).clamp(
       0,
       _controller.position.maxScrollExtent,
     );
-    _controller.jumpTo(target);
+    if ((target - _controller.offset).abs() > .5) _controller.jumpTo(target);
   }
 
   @override
   Widget build(BuildContext context) {
     final hologram = widget.hologram;
+    final indices = {
+      for (final (index, message) in widget.messages.indexed)
+        message.clientMessageId: index,
+    };
     final replySequences = {
       if (hologram)
         for (final message in widget.messages)
-          if (!message.isMine) message.sequence,
+          if (!message.isMine && message.sequence != null) message.sequence!,
+    };
+    final groundedRequests = {
+      if (hologram)
+        for (final message in widget.messages)
+          if (!message.isMine && message.groundingRequestId != null)
+            message.groundingRequestId!,
     };
     final double pad = hologram
         ? AxHologramStyle.pagePadding(MediaQuery.sizeOf(context).width)
@@ -241,6 +277,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     return Stack(
       children: <Widget>[
         NotificationListener<UserScrollNotification>(
+          key: _viewportKey,
           onNotification: (UserScrollNotification notification) {
             _userScrollActive = notification.direction != ScrollDirection.idle;
             return false;
@@ -248,6 +285,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
           child: ListView.builder(
             key: const ValueKey<String>('message-timeline'),
             controller: _controller,
+            physics: const _KeepLatestInView(latestThreshold: _latestThreshold),
             padding: EdgeInsets.fromLTRB(
               pad,
               widget.historyState == null
@@ -259,47 +297,47 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
               hologram ? 18 : 88,
             ),
             itemCount: widget.messages.length,
+            findChildIndexCallback: (key) =>
+                key is ValueKey<String> ? indices[key.value] : null,
             itemBuilder: (BuildContext context, int index) {
               final ChatMessage message = widget.messages[index];
               final progress = widget.requestProgress;
-              final AxRequestProgress? matching =
-                  progress != null &&
-                      message.isMine &&
-                      message.clientMessageId == progress.requestId &&
-                      (progress.hasReceipt ||
-                          message.deliveryState != MessageDeliveryState.sent)
+              final matching = progress?.requestId == message.clientMessageId
                   ? progress
                   : null;
-              final AxRequestStage? stage =
-                  matching?.stage ??
-                  (message.isMine &&
-                          message.deliveryState == MessageDeliveryState.failed
-                      ? AxRequestStage.deliveryUnknown
-                      : null);
-              final knownPending =
-                  message.requestStatus == ChatRequestStatus.responsePending;
-              // The production receipt stores the user's odd sequence and its
-              // assistant response immediately after it in the same timeline.
+              final received =
+                  message.deliveryState == MessageDeliveryState.sent;
+              // Production assigns the assistant the sequence after its user
+              // message. Grounding results can also carry the exact request ID.
               final responseArrived =
-                  message.sequence != null &&
-                  replySequences.contains(message.sequence! + 1);
-              final showPreparation =
-                  hologram &&
-                  message.isMine &&
-                  stage == null &&
-                  (knownPending
-                      ? !responseArrived
-                      : message.deliveryState == MessageDeliveryState.pending &&
-                            (message.clientMessageId ==
-                                    widget.activeDispatchId ||
-                                (widget.showOnlineQueue &&
-                                    message.requestStatus == null)));
-              final canCheck =
-                  matching != null && widget.onCheckRequestStatus != null;
+                  groundedRequests.contains(message.clientMessageId) ||
+                  (message.sequence != null &&
+                      replySequences.contains(message.sequence! + 1));
+              final isDispatching =
+                  widget.activeDispatchId == message.clientMessageId &&
+                  !received;
+              final AxRequestStage? stage = !hologram || !message.isMine
+                  ? null
+                  : responseArrived
+                  ? AxRequestStage.completed
+                  : _stage(message, matching, isDispatching);
               final canRetry =
-                  matching?.safeToRetry == true &&
-                  message.deliveryState == MessageDeliveryState.failed &&
-                  widget.onRetry != null;
+                  widget.onRetry != null &&
+                  (message.requestStatus == ChatRequestStatus.deliveryFailed ||
+                      (message.deliveryState == MessageDeliveryState.failed &&
+                          matching?.safeToRetry == true));
+              final Future<bool> Function()? check = switch (stage) {
+                AxRequestStage.uncertain || AxRequestStage.deliveryUnknown
+                    when matching != null &&
+                        widget.onCheckRequestStatus != null =>
+                  () => widget.onCheckRequestStatus!(matching),
+                AxRequestStage.uncertain || AxRequestStage.deliveryUnknown
+                    when widget.onLookupRequestStatus != null &&
+                        message.requestStatus ==
+                            ChatRequestStatus.dispatchUnknown =>
+                  () => widget.onLookupRequestStatus!(message.clientMessageId),
+                _ => null,
+              };
               final previous = index == 0 ? null : widget.messages[index - 1];
               final bool showDate =
                   previous == null ||
@@ -311,68 +349,63 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
                         ? message.displayedAt.toLocal()
                         : message.displayedAt,
                   );
-              return Column(
-                key: _messageKeys.putIfAbsent(
-                  message.clientMessageId,
-                  GlobalKey.new,
-                ),
-                children: <Widget>[
-                  if (hologram && index != 0)
-                    SizedBox(
-                      height: !showDate && !message.isMine && previous.isMine
-                          ? 17
-                          : 20,
-                    ),
-                  if (showDate)
-                    _DateDivider(
-                      date: message.displayedAt,
-                      branded: widget.axBranding,
-                      hologram: hologram,
-                    ),
-                  if (message.groundingRequestId case final requestId?)
-                    GroundingResult(
-                      key: ValueKey((requestId, message.clientMessageId)),
-                      requestId: requestId,
-                      reference: message.clientMessageId,
-                      open: widget.onOpenGrounding,
-                      autoOpen: index == widget.messages.length - 1,
-                      onPreviewShown: () =>
-                          _showLatestPreview(message.clientMessageId),
-                    )
-                  else
-                    MessageBubble(
-                      message: message,
-                      onRetry: widget.onRetry,
-                      axBranding: widget.axBranding,
-                      hologram: hologram,
-                      requestStage: matching?.stage,
-                      hideQueueStatus:
-                          hologram && (showPreparation || knownPending),
-                    ),
-                  if (showPreparation) ...[
-                    const SizedBox(height: 17),
-                    AxPreparingReply(
-                      key: ValueKey((
-                        'preparing-reply',
-                        message.clientMessageId,
-                      )),
-                    ),
-                  ] else if (hologram &&
-                      stage != null &&
-                      stage != AxRequestStage.completed) ...[
-                    const SizedBox(height: 17),
-                    AxReplyProgress(
-                      key: ValueKey((message.clientMessageId, stage)),
-                      stage: stage,
-                      onCheckStatus: canCheck
-                          ? () => widget.onCheckRequestStatus!(matching)
-                          : null,
-                      onRetry: canRetry
-                          ? () => widget.onRetry!(message.clientMessageId)
-                          : null,
-                    ),
+              return KeyedSubtree(
+                key: ValueKey(message.clientMessageId),
+                child: Column(
+                  key: _messageKeys.putIfAbsent(
+                    message.clientMessageId,
+                    GlobalKey.new,
+                  ),
+                  children: <Widget>[
+                    if (hologram && index != 0)
+                      SizedBox(
+                        height: !showDate && !message.isMine && previous.isMine
+                            ? 17
+                            : 20,
+                      ),
+                    if (showDate)
+                      _DateDivider(
+                        date: message.displayedAt,
+                        branded: widget.axBranding,
+                        hologram: hologram,
+                      ),
+                    if (message.groundingRequestId case final requestId?)
+                      GroundingResult(
+                        key: ValueKey((requestId, message.clientMessageId)),
+                        requestId: requestId,
+                        reference: message.clientMessageId,
+                        open: widget.onOpenGrounding,
+                        autoOpen: index == widget.messages.length - 1,
+                        onPreviewShown: () =>
+                            _showLatestPreview(message.clientMessageId),
+                      )
+                    else
+                      MessageBubble(
+                        message: message,
+                        onRetry: widget.onRetry,
+                        axBranding: widget.axBranding,
+                        hologram: hologram,
+                        requestStage: stage,
+                        isDispatching: isDispatching,
+                        isOffline: widget.isOffline,
+                      ),
+                    if (stage != null && stage != AxRequestStage.completed) ...[
+                      const SizedBox(height: 17),
+                      AxReplyProgress(
+                        key: ValueKey((
+                          'request-reply',
+                          message.clientMessageId,
+                        )),
+                        stage: stage,
+                        onCheckStatus: check,
+                        partialReply: matching?.partialReply,
+                        onRetry: canRetry
+                            ? () => widget.onRetry!(message.clientMessageId)
+                            : null,
+                      ),
+                    ],
                   ],
-                ],
+                ),
               );
             },
           ),
@@ -397,6 +430,69 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
             ),
           ),
       ],
+    );
+  }
+
+  AxRequestStage? _stage(
+    ChatMessage message,
+    AxRequestProgress? progress,
+    bool isDispatching,
+  ) => switch (message.requestStatus) {
+    ChatRequestStatus.inputRejected => null,
+    ChatRequestStatus.deliveryFailed => AxRequestStage.failed,
+    ChatRequestStatus.providerRejected => AxRequestStage.responseFailed,
+    ChatRequestStatus.dispatchUnknown when isDispatching => null,
+    ChatRequestStatus.dispatchUnknown =>
+      message.deliveryState == MessageDeliveryState.sent ||
+              progress?.hasReceipt == true
+          ? AxRequestStage.uncertain
+          : AxRequestStage.deliveryUnknown,
+    ChatRequestStatus.responsePending =>
+      progress?.hasReceipt == true ? progress!.stage : AxRequestStage.accepted,
+    _
+        when progress?.stage == AxRequestStage.failed &&
+            progress?.safeToRetry != true =>
+      AxRequestStage.deliveryUnknown,
+    _
+        when progress != null &&
+            (progress.hasReceipt ||
+                message.deliveryState != MessageDeliveryState.sent) =>
+      progress.stage,
+    _ when message.deliveryState == MessageDeliveryState.failed =>
+      AxRequestStage.deliveryUnknown,
+    _ => null,
+  };
+}
+
+class _KeepLatestInView extends ScrollPhysics {
+  const _KeepLatestInView({required this.latestThreshold, super.parent});
+
+  final double latestThreshold;
+
+  @override
+  _KeepLatestInView applyTo(ScrollPhysics? ancestor) => _KeepLatestInView(
+    latestThreshold: latestThreshold,
+    parent: buildParent(ancestor),
+  );
+
+  @override
+  double adjustPositionForNewDimensions({
+    required ScrollMetrics oldPosition,
+    required ScrollMetrics newPosition,
+    required bool isScrolling,
+    required double velocity,
+  }) {
+    if (!isScrolling &&
+        oldPosition.viewportDimension != newPosition.viewportDimension &&
+        oldPosition.extentAfter <= latestThreshold &&
+        newPosition.maxScrollExtent.isFinite) {
+      return newPosition.maxScrollExtent;
+    }
+    return super.adjustPositionForNewDimensions(
+      oldPosition: oldPosition,
+      newPosition: newPosition,
+      isScrolling: isScrolling,
+      velocity: velocity,
     );
   }
 }
@@ -467,10 +563,10 @@ class _HistoryStatusSurface extends StatelessWidget {
 }
 
 class _VisibleAnchor {
-  const _VisibleAnchor(this.clientMessageId, this.globalY);
+  const _VisibleAnchor(this.clientMessageId, this.viewportY);
 
   final String clientMessageId;
-  final double globalY;
+  final double viewportY;
 }
 
 class _DateDivider extends StatelessWidget {

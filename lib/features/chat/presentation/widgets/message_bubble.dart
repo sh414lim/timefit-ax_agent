@@ -18,7 +18,8 @@ class MessageBubble extends StatelessWidget {
     this.axBranding = false,
     this.hologram = false,
     this.requestStage,
-    this.hideQueueStatus = false,
+    this.isDispatching = false,
+    this.isOffline = false,
     super.key,
   });
 
@@ -26,7 +27,8 @@ class MessageBubble extends StatelessWidget {
   final bool axBranding;
   final bool hologram;
   final AxRequestStage? requestStage;
-  final bool hideQueueStatus;
+  final bool isDispatching;
+  final bool isOffline;
   final Future<bool> Function(String clientMessageId)? onRetry;
 
   @override
@@ -34,16 +36,18 @@ class MessageBubble extends StatelessWidget {
     final String? requestLabel = switch (message.requestStatus) {
       ChatRequestStatus.inputRejected => '메시지가 전송 가능한 크기를 넘었습니다.',
       ChatRequestStatus.deliveryDeferred => '전송 대기 중',
+      ChatRequestStatus.deliveryFailed => '전송 실패',
       ChatRequestStatus.responsePending => '답변을 기다리고 있어요.',
       ChatRequestStatus.providerRejected => '답변 요청이 거절됐어요.',
       ChatRequestStatus.dispatchUnknown => '답변 결과를 확인할 수 없어요.',
       null => null,
     };
-    if (hologram) return _buildHologram(context, requestLabel);
+    if (hologram) return _buildHologram(context);
     final bool canRetry =
         message.isMine &&
-        message.deliveryState == MessageDeliveryState.failed &&
-        message.requestStatus == null &&
+        ((message.deliveryState == MessageDeliveryState.failed &&
+                message.requestStatus == null) ||
+            message.requestStatus == ChatRequestStatus.deliveryFailed) &&
         onRetry != null;
     final ColorScheme colors = Theme.of(context).colorScheme;
     final visual = TimeFitConversationVisual.of(context);
@@ -165,7 +169,7 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  Widget _buildHologram(BuildContext context, String? requestLabel) {
+  Widget _buildHologram(BuildContext context) {
     final style = AxHologramStyle.of(context);
     if (!message.isMine) {
       return AxReplyLayout(
@@ -189,42 +193,36 @@ class MessageBubble extends StatelessWidget {
         ),
       );
     }
-    final bool failure = switch (message.requestStatus) {
-      ChatRequestStatus.inputRejected ||
-      ChatRequestStatus.providerRejected => true,
-      null => requestStage == AxRequestStage.failed,
-      _ => false,
-    };
+    final bool failure =
+        message.requestStatus == ChatRequestStatus.inputRejected ||
+        requestStage == AxRequestStage.failed;
+    final bool unknown = requestStage == AxRequestStage.deliveryUnknown;
     final bool received = switch (requestStage) {
       AxRequestStage.accepted ||
       AxRequestStage.providerStarted ||
       AxRequestStage.completed ||
+      AxRequestStage.responseFailed ||
       AxRequestStage.uncertain => true,
       _ => message.deliveryState == MessageDeliveryState.sent,
     };
-    final bool unknown =
-        !received &&
-        !failure &&
-        (requestStage == AxRequestStage.deliveryUnknown ||
-            message.deliveryState == MessageDeliveryState.failed);
-    final String? label = hideQueueStatus && !received
-        ? null
-        : (hideQueueStatus ? null : requestLabel) ??
-              (received
-                  ? '전송됨'
-                  : failure
-                  ? '전송 실패'
-                  : unknown
-                  ? '전송 확인 필요'
-                  : DeliveryBadge(state: message.deliveryState).label);
+    final String label = switch (message.deliveryState) {
+      _ when message.requestStatus == ChatRequestStatus.inputRejected =>
+        '메시지가 전송 가능한 크기를 넘었습니다.',
+      _ when failure => '전송 실패',
+      _ when received => '전송됨',
+      _ when unknown => '전송 확인 필요',
+      _ when isDispatching => '보내는 중',
+      MessageDeliveryState.pending when isOffline => '연결되면 보낼게요',
+      _ => DeliveryBadge(state: message.deliveryState).label,
+    };
     final Color labelColor = failure
         ? style.failureText
-        : unknown || message.requestStatus == ChatRequestStatus.dispatchUnknown
+        : unknown
         ? style.warningText
         : style.muted;
     return Semantics(
-      liveRegion: label != null && (requestLabel != null || !received),
-      label: '내 메시지, ${message.body}${label == null ? '' : ', $label'}',
+      liveRegion: !received,
+      label: '내 메시지, ${message.body}, $label',
       excludeSemantics: true,
       child: Align(
         alignment: AlignmentDirectional.centerEnd,
@@ -259,15 +257,14 @@ class MessageBubble extends StatelessWidget {
                       style: style.type(15, 23, weight: 600, tracking: -.1),
                     ),
                   ),
-                  if (label != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(2, 5, 2, 0),
-                      child: Text(
-                        label,
-                        style: style.type(12, 22, color: labelColor),
-                        textAlign: TextAlign.end,
-                      ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(2, 5, 2, 0),
+                    child: Text(
+                      label,
+                      style: style.type(12, 22, color: labelColor),
+                      textAlign: TextAlign.end,
                     ),
+                  ),
                 ],
               ),
             ),
