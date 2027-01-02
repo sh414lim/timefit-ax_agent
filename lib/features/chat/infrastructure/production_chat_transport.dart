@@ -68,6 +68,13 @@ String productionBodyDigest(String body) =>
 const productionChatBodyByteLimit = 4096;
 const _productionFrameByteLimit = 8192;
 const _exampleChatId = '00000000-0000-0000-0000-000000000000';
+const _legacyTurnSequenceLimit = 8;
+// SQLite stores the user's and assistant's ordinals as 2n-1 and 2n.
+const _extendedTurnSequenceLimit = 4503599627370495;
+
+@visibleForTesting
+bool supportsProductionTurnSequenceV1(Object? advertised) =>
+    advertised is int && advertised == 1;
 
 String _encodeChatCommand(
   String requestId,
@@ -75,6 +82,7 @@ String _encodeChatCommand(
   String? body,
   String? groundingRef,
   bool includeSchedulePreview = false,
+  bool extendedTurnSequence = false,
   required int resultVersion,
 }) => jsonEncode(<String, Object>{
   'protocolVersion': 1,
@@ -89,6 +97,7 @@ String _encodeChatCommand(
   if (groundingRef != null) 'groundingRef': groundingRef,
   if (includeSchedulePreview) 'includeSchedulePreview': true,
   if (resultVersion > 1) 'resultContractVersion': resultVersion,
+  if (groundingRef == null && extendedTurnSequence) 'turnSequenceVersion': 1,
 });
 
 bool productionChatSendFitsFrame(String body) =>
@@ -98,6 +107,7 @@ bool productionChatSendFitsFrame(String body) =>
             _exampleChatId,
             _exampleChatId,
             body: body.trim(),
+            extendedTurnSequence: true,
             resultVersion: 3,
           ),
         )
@@ -135,6 +145,7 @@ final class ProductionChatTurn {
     String requestId, {
     bool supportsRejection = false,
     bool supportsGrounding = false,
+    bool extendedTurnSequence = false,
   }) {
     if (raw is! Map<String, dynamic>) {
       throw const FormatException('Invalid chat turn');
@@ -159,7 +170,10 @@ final class ProductionChatTurn {
         expected.difference(raw.keys.toSet()).isNotEmpty ||
         sequence is! int ||
         sequence < 1 ||
-        sequence > 8 ||
+        sequence >
+            (extendedTurnSequence
+                ? _extendedTurnSequenceLimit
+                : _legacyTurnSequenceLimit) ||
         raw['clientMessageId'] != requestId ||
         raw['clientRequestId'] != requestId ||
         assistantId is! String ||
@@ -221,6 +235,9 @@ final class ProductionChatTransport
     required Set<String> allowedHosts,
     required this.accessToken,
     this.modelProvider = ProductionChatModelProvider.openAiApi,
+    this.staging = false,
+    this.requireSchedulePreview = true,
+    this.scheduleWebOrigin,
     HttpClient Function()? clientFactory,
   }) : _clientFactory = clientFactory ?? HttpClient.new {
     if (!_isHttpsChatOrigin(origin) ||
@@ -234,6 +251,9 @@ final class ProductionChatTransport
   final Uri origin;
   final Future<String?> Function() accessToken;
   final ProductionChatModelProvider modelProvider;
+  final bool staging;
+  final bool requireSchedulePreview;
+  final Uri? scheduleWebOrigin;
   final HttpClient Function() _clientFactory;
 
   @override
@@ -379,10 +399,19 @@ final class ProductionChatTransport
       }
       requireProductionAuthorityRevision(scope, readyPayload);
       requireProductionModelProvider(modelProvider, readyPayload);
+      if (staging) {
+        requireStagingScheduleContract(
+          readyPayload,
+          requireSchedulePreview: requireSchedulePreview,
+        );
+      }
       final advertised = readyPayload['resultContractVersion'];
       final version = advertised is int && (advertised == 2 || advertised == 3)
           ? advertised
           : 1;
+      final extendedTurnSequence =
+          version >= 2 &&
+          supportsProductionTurnSequenceV1(readyPayload['turnSequenceVersion']);
       if (groundingRef != null && version != 3) {
         throw const ProductionChatFailure('production_grounding_unavailable');
       }
@@ -395,6 +424,7 @@ final class ProductionChatTransport
         body: body,
         groundingRef: groundingRef,
         includeSchedulePreview: includePreview,
+        extendedTurnSequence: extendedTurnSequence,
         resultVersion: version,
       );
       if (utf8.encode(command).length > _productionFrameByteLimit) {
@@ -432,6 +462,8 @@ final class ProductionChatTransport
             preview: preview == null
                 ? null
                 : SchedulePreview.decode(preview, scope.tenantId),
+            detailOrigin: scheduleWebOrigin,
+            webDetailEnabled: !staging || scheduleWebOrigin != null,
           );
         }
         if (body == null) {
@@ -447,6 +479,7 @@ final class ProductionChatTransport
                   requestId,
                   supportsRejection: version >= 2,
                   supportsGrounding: version == 3,
+                  extendedTurnSequence: extendedTurnSequence,
                 );
         }
         final turn = ProductionChatTurn.decode(
@@ -454,6 +487,7 @@ final class ProductionChatTransport
           requestId,
           supportsRejection: version >= 2,
           supportsGrounding: version == 3,
+          extendedTurnSequence: extendedTurnSequence,
         );
         if (turn.bodySha256 != productionBodyDigest(body)) {
           throw const FormatException('Chat body mismatch');
@@ -507,6 +541,25 @@ void requireProductionModelProvider(
 ) {
   if (readyPayload['modelProvider'] != expected.wireName) {
     throw const ProductionChatFailure(productionModelProviderMismatch);
+  }
+}
+
+void requireStagingScheduleContract(
+  Map<String, dynamic> readyPayload, {
+  bool requireSchedulePreview = true,
+}) {
+  final contract = readyPayload['resultContractVersion'];
+  final preview = readyPayload['schedulePreviewVersion'];
+  if (!requireSchedulePreview &&
+      contract == 2 &&
+      contract is int &&
+      !readyPayload.containsKey('schedulePreviewVersion')) {
+    return;
+  }
+  if (contract is! int || contract != 3 || preview is! int || preview != 1) {
+    throw const ProductionChatFailure(
+      'production_schedule_contract_unavailable',
+    );
   }
 }
 

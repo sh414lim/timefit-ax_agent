@@ -81,6 +81,7 @@ class AxMobileHome extends StatelessWidget {
     this.onOpenConversationList,
     this.onBack,
     this.sidebar,
+    this.showAttachment = true,
     super.key,
   });
 
@@ -93,6 +94,7 @@ class AxMobileHome extends StatelessWidget {
   final VoidCallback? onOpenConversationList;
   final VoidCallback? onBack;
   final Widget? sidebar;
+  final bool showAttachment;
 
   void _select(AxSuggestion suggestion) {
     // Moving only the cursor leaves the selection intact. A text change
@@ -262,6 +264,7 @@ class AxMobileHome extends StatelessWidget {
                     sendEnabled: sendEnabled,
                     hologram: true,
                     compactHologram: compact,
+                    showAttachment: showAttachment,
                   ),
                 ),
               ),

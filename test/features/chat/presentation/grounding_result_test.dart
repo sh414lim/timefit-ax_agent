@@ -99,6 +99,44 @@ void main() {
     expect(find.text('이 대화에서 해당 데이터에 접근할 수 없어요.'), findsNothing);
   });
 
+  testWidgets(
+    'shows the QA schedule card without a link when no QA website is configured',
+    (tester) async {
+      const organizationId = '11111111-1111-4111-8111-111111111111';
+      final preview = SchedulePreview.decode({
+        'organizationId': organizationId,
+        'workplace': '버터빌라 강릉',
+        'date': '2026-12-01',
+      }, organizationId);
+      const answer = '버터빌라 강릉 · 2026-12-01 · 3명 · 4건';
+      final withoutLink = GroundedChatResult(
+        answer,
+        preview: preview,
+        webDetailEnabled: false,
+      );
+      expect(withoutLink.detailUrl(), isNull);
+      final withQaLink = GroundedChatResult(
+        answer,
+        preview: preview,
+        detailOrigin: Uri.parse('https://schedule.qa.example.test'),
+      );
+      expect(withQaLink.detailUrl()!.host, 'schedule.qa.example.test');
+      expect(withQaLink.detailUrl()!.queryParameters, {
+        'axView': 'schedule',
+        'organization': organizationId,
+        'date': '2026-12-01',
+      });
+
+      await tester.pumpWidget(
+        result(autoOpen: true, open: (_, _) async => withoutLink),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(answer), findsOneWidget);
+      expect(find.text('TimeFit 근무표'), findsOneWidget);
+      expect(find.text('TimeFit 상세 보기'), findsNothing);
+    },
+  );
+
   testWidgets('opens only a fresh preview with the same organization and day', (
     tester,
   ) async {

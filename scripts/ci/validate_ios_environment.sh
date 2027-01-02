@@ -16,11 +16,30 @@ xcconfig_value() {
 actual_target="$(xcconfig_value FLUTTER_TARGET)"
 repository_root="$(cd "${PROJECT_DIR}/.." && pwd -P)"
 expected_absolute_target="${repository_root}/${TIMEFIT_EXPECTED_FLUTTER_TARGET}"
+production_target='lib/main_production.dart'
+if [[ "${TIMEFIT_ENVIRONMENT}" == production ]] ||
+    [[ "$actual_target" == "$production_target" ]] ||
+    [[ "$actual_target" == "${repository_root}/${production_target}" ]]; then
+  if [[ "${TIMEFIT_ENVIRONMENT}" == production ]] &&
+      [[ "${CONFIGURATION}" == Release-production ]] &&
+      [[ "${PLATFORM_NAME}" == iphoneos && "${SDK_NAME}" == iphoneos* ]] &&
+      [[ "${TIMEFIT_EXPECTED_FLUTTER_TARGET}" == "$production_target" ]] &&
+      [[ "${PRODUCT_BUNDLE_IDENTIFIER:-}" == 'com.leofitTech.devmanager.admin.devManager.v1' ]] &&
+      { [[ "$actual_target" == "$production_target" ]] ||
+        [[ "$actual_target" == "$expected_absolute_target" ]]; }; then
+    xcconfig_value DART_DEFINES | \
+      python3 "$(dirname "${BASH_SOURCE[0]}")/validate_ios_production_defines.py"
+    exit 0
+  fi
+  printf 'error: %s does not allow the requested Flutter target and build boundary.\n' \
+    "${TIMEFIT_ENVIRONMENT}" >&2
+  exit 1
+fi
+
 if [[ "$actual_target" == "${TIMEFIT_EXPECTED_FLUTTER_TARGET}" ]] ||
     [[ "$actual_target" == "$expected_absolute_target" ]]; then
   exit 0
 fi
-
 # Personal bridges and local fixtures: exact dev/debug simulator targets.
 # The non-production boundary remains fail-closed for all other targets.
 for personal_ax_target in \

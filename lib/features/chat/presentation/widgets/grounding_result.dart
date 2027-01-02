@@ -122,10 +122,9 @@ class _GroundingResultState extends State<GroundingResult>
         notice = '근무표 정보를 다시 확인해 주세요.';
       } else {
         try {
-          if (!await launchUrl(
-            detail.detailUrl(),
-            mode: LaunchMode.externalApplication,
-          )) {
+          final url = value.detailUrl();
+          if (url == null ||
+              !await launchUrl(url, mode: LaunchMode.externalApplication)) {
             notice = 'TimeFit 근무표를 열 수 없어요.';
           }
         } on Object {
@@ -196,7 +195,8 @@ class _GroundingResultState extends State<GroundingResult>
                 if (_notice case final notice?) Text(notice),
                 if (widget.open == null)
                   const Text('연결한 뒤 조회 결과를 확인할 수 있어요.')
-                else if (preview != null) ...[
+                else if (preview != null &&
+                    _result?.webDetailEnabled == true) ...[
                   const Divider(),
                   SizedBox(
                     width: double.infinity,

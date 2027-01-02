@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../application/chat_session_coordinator.dart';
 import '../infrastructure/production_chat_transport.dart';
@@ -12,6 +13,8 @@ import 'authenticated_chat_store.dart';
 typedef AuthenticatedChatApiFactory =
     ProductionChatApi Function(ChatAuthIdentity identity);
 
+enum AccountEntryProgress { signingIn, preparingWorkspace, restoringSession }
+
 /// Auth events fence synchronously; cleanup and admission are serialized.
 /// A normal app close preserves data. Explicit logout drains and purges it.
 final class AuthenticatedChatController extends ChangeNotifier
@@ -20,10 +23,12 @@ final class AuthenticatedChatController extends ChangeNotifier
     required this.backend,
     required this.store,
     required this.apiFactory,
+    this.modelConsentPreferences,
   });
   final AuthenticatedChatBackend backend;
   final AuthenticatedChatStore store;
   final AuthenticatedChatApiFactory apiFactory;
+  final SharedPreferences? modelConsentPreferences;
   final _local = LocalChatSessionCoordinator();
   StreamSubscription<void>? _authChanges;
   Future<void> _serial = Future<void>.value();
@@ -31,6 +36,7 @@ final class AuthenticatedChatController extends ChangeNotifier
   List<ChatOrganization> organizations = const [];
   ChatOrganization? organization;
   AuthenticatedChatResources? resources;
+  ChatAccountSetup? accountSetup;
   String? errorCode;
   bool busy = false;
   bool _closed = false;
@@ -38,6 +44,20 @@ final class AuthenticatedChatController extends ChangeNotifier
   bool _foreground = true;
   Future<void>? _closing;
   int _epoch = 0;
+  String? _observedBinding;
+  int _bindingRevision = 0;
+  AccountEntryProgress? _entryProgress;
+  ChatOrganization? _modelConsentOrganization;
+
+  AccountEntryProgress? get entryProgress => _entryProgress;
+
+  bool get hasVerifiedIdentity =>
+      identity != null && backend.currentBinding == identity?.binding;
+
+  bool get needsModelConsent => _modelConsentOrganization != null;
+
+  String _modelConsentKey(ChatAuthIdentity current) =>
+      'timefit.ax.openai-consent.v1.${current.storageKey}';
 
   @override
   LocalChatSessionState get state => _local.cleanupPending
@@ -47,10 +67,11 @@ final class AuthenticatedChatController extends ChangeNotifier
       : LocalChatSessionState.idle;
 
   void start() {
+    _observedBinding = backend.currentBinding;
     _authChanges = backend.changes.listen(
       (_) {
-        if (backend.currentBinding != identity?.binding) _fence();
-        unawaited(refresh());
+        _observeBinding();
+        if (_entryProgress == null) unawaited(refresh());
       },
       onError: (Object _, StackTrace __) {
         _fence();
@@ -58,7 +79,21 @@ final class AuthenticatedChatController extends ChangeNotifier
         _notify();
       },
     );
-    unawaited(refresh());
+    if (_observedBinding == null) {
+      unawaited(refresh());
+    } else {
+      unawaited(_enter(AccountEntryProgress.restoringSession, _refreshEntry));
+    }
+  }
+
+  void _observeBinding() {
+    final binding = backend.currentBinding;
+    if (binding == _observedBinding) return;
+    _observedBinding = binding;
+    _bindingRevision++;
+    accountSetup = null;
+    _modelConsentOrganization = null;
+    _fence();
   }
 
   void _notify() {
@@ -95,6 +130,7 @@ final class AuthenticatedChatController extends ChangeNotifier
               identity = null;
               organizations = const [];
               organization = null;
+              accountSetup = null;
             }
           } on Object {
             /* Retry remains blocked. */
@@ -103,7 +139,21 @@ final class AuthenticatedChatController extends ChangeNotifier
         // No backend exception, token, prompt, or user data reaches a log/UI.
         errorCode = _local.cleanupPending
             ? 'local_cleanup_pending'
-            : 'chat_setup_failed';
+            : switch (error) {
+                AuthenticatedChatFailure(:final code)
+                    when const {
+                      'invalid_credentials',
+                      'email_not_confirmed',
+                      'account_rate_limited',
+                      'sign_in_failed',
+                      'account_exists',
+                      'registration_input_invalid',
+                      'registration_failed',
+                      'invitation_failed',
+                    }.contains(code) =>
+                  code,
+                _ => 'chat_setup_failed',
+              };
       } finally {
         busy = false;
         _notify();
@@ -113,8 +163,71 @@ final class AuthenticatedChatController extends ChangeNotifier
     return next;
   }
 
-  Future<void> signIn(String email, String password) => _enqueue(() async {
-    await backend.signIn(email, password);
+  Future<void> signIn(String email, String password) =>
+      _enter(AccountEntryProgress.signingIn, () async {
+        await backend.signIn(email, password);
+        _entryProgress = AccountEntryProgress.preparingWorkspace;
+        _notify();
+        await _refreshEntry();
+        if (!hasVerifiedIdentity) {
+          throw const AuthenticatedChatFailure('sign_in_failed');
+        }
+      });
+
+  Future<void> _enter(
+    AccountEntryProgress progress,
+    Future<void> Function() action,
+  ) async {
+    if (_closed || _entryProgress != null) return;
+    _entryProgress = progress;
+    _notify();
+    try {
+      await _enqueue(action);
+    } finally {
+      _entryProgress = null;
+      _notify();
+    }
+  }
+
+  Future<void> _refreshEntry() async {
+    // The SDK installs the binding before its signed-in event is delivered.
+    // Observe it before verification so a delayed echo cannot fence this work.
+    _observeBinding();
+    int revision;
+    do {
+      revision = _bindingRevision;
+      try {
+        await _refresh();
+      } on AuthenticatedChatFailure catch (error) {
+        if (error.code != 'auth_session_changed' ||
+            revision == _bindingRevision) {
+          rethrow;
+        }
+      }
+    } while (!_closed && !_signingOut && revision != _bindingRevision);
+  }
+
+  Future<bool> register(ChatRegistration registration) async {
+    var registered = false;
+    await _enqueue(() async {
+      if (backend.currentBinding != null || _signingOut) return;
+      await backend.register(registration);
+      registered = true;
+    });
+    return registered;
+  }
+
+  Future<void> acceptInvitation() => _enqueue(() async {
+    final current = identity;
+    final invite = accountSetup?.invite;
+    if (current == null || invite == null || !hasVerifiedIdentity) return;
+    try {
+      await backend.acceptInvitation(current, invite.id);
+    } on AuthenticatedChatFailure {
+      rethrow;
+    } on Object {
+      throw const AuthenticatedChatFailure('invitation_failed');
+    }
     await _refresh();
   });
 
@@ -130,6 +243,7 @@ final class AuthenticatedChatController extends ChangeNotifier
       identity = null;
       organization = null;
       organizations = const [];
+      accountSetup = null;
     }
     final epoch = _epoch;
     final verified = await backend.verifyIdentity();
@@ -149,14 +263,23 @@ final class AuthenticatedChatController extends ChangeNotifier
     }
     if (target == null && list.length == 1) target = list.single;
     if (target == null) {
+      _modelConsentOrganization = null;
       if (resources != null) {
         _fence();
         await _dropResources();
       }
       organization = null;
-      if (list.isEmpty) errorCode = 'no_active_membership';
+      if (list.isEmpty) {
+        accountSetup = null;
+        final setupEpoch = _epoch;
+        final setup = await backend.accountSetup(verified);
+        if (!_current(verified, setupEpoch)) return;
+        accountSetup = setup;
+        errorCode = 'no_active_membership';
+      }
       return;
     }
+    accountSetup = null;
     await _open(verified, target);
   }
 
@@ -177,11 +300,33 @@ final class AuthenticatedChatController extends ChangeNotifier
     await _open(current, value);
   });
 
+  Future<void> allowModelSharing() => _enqueue(() async {
+    final current = identity;
+    final selected = _modelConsentOrganization;
+    final preferences = modelConsentPreferences;
+    final epoch = _epoch;
+    if (current == null ||
+        selected == null ||
+        preferences == null ||
+        !_current(current, epoch)) {
+      return;
+    }
+    if (!await preferences.setBool(_modelConsentKey(current), true)) {
+      throw const AuthenticatedChatFailure('model_consent_save_failed');
+    }
+    if (_current(current, epoch)) await _open(current, selected);
+  });
+
   Future<void> _open(
     ChatAuthIdentity current,
     ChatOrganization selected,
   ) async {
     final epoch = _epoch;
+    if (modelConsentPreferences case final preferences?) {
+      final allowed = preferences.getBool(_modelConsentKey(current));
+      _modelConsentOrganization = allowed == true ? null : selected;
+      if (allowed != true) return;
+    }
     final conversation = await store.conversation(current, selected.id);
     if (!_current(current, epoch)) return;
     final grant = await backend.openConversation(
@@ -264,6 +409,7 @@ final class AuthenticatedChatController extends ChangeNotifier
       identity = null;
       organization = null;
       organizations = const [];
+      accountSetup = null;
       _signingOut = false;
     });
   }
@@ -277,6 +423,7 @@ final class AuthenticatedChatController extends ChangeNotifier
       if (previous != null) await store.purgeIdentity(previous);
       await backend.signOut();
       identity = null;
+      accountSetup = null;
       _signingOut = false;
     }
     await _refresh();

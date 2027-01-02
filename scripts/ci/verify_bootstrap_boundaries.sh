@@ -30,8 +30,10 @@ require_literal() {
 
 require_file lib/src/app_environment.dart
 require_file lib/src/bootstrap_app.dart
+require_file lib/main_production.dart
 require_file android/app/build.gradle.kts
 require_file ios/Runner.xcodeproj/project.pbxproj
+require_file ios/Runner.xcodeproj/xcshareddata/xcschemes/production.xcscheme
 require_file .github/workflows/mobile-ci.yml
 require_file scripts/ci_mobile.sh
 require_file scripts/ci_mobile_gate_fixtures.sh
@@ -39,6 +41,7 @@ require_file scripts/ci/check_generated_diff.sh
 require_file scripts/ci/test_performance_target_boundaries.sh
 require_file scripts/ci/test_ios_target_boundaries.sh
 require_file scripts/ci/validate_ios_environment.sh
+require_file scripts/ci/validate_ios_production_defines.py
 require_file scripts/ci/verify_locked_dependencies.sh
 require_file scripts/ci/verify_workflow_triggers.rb
 
@@ -48,12 +51,12 @@ require_literal \
   'The production environment declaration is missing.'
 require_literal \
   lib/src/app_environment.dart \
-  'configurationKey: null' \
-  'Production must not have a configuration key during bootstrap.'
+  "expectedEntrypoint: 'lib/main_production.dart'" \
+  'Production must use its dedicated Flutter target.'
 require_literal \
-  lib/src/app_environment.dart \
-  'isRunnable: false' \
-  'Production must remain non-runnable during bootstrap.'
+  scripts/ci/validate_ios_environment.sh \
+  '"${CONFIGURATION}" == Release-production' \
+  'The production Flutter target must be restricted to the iOS release build.'
 require_literal \
   lib/src/bootstrap_app.dart \
   "throw StateError('production_configuration_unavailable')" \
@@ -99,14 +102,10 @@ require_literal \
   "[[ \"\${PLATFORM_NAME}\" == 'iphonesimulator' ]]" \
   'The CHAT-074 iOS target must remain simulator-only.'
 
-if [[ -e lib/main_production.dart ]]; then
-  fail 'A production entrypoint must not exist before identity and signing approval.'
-fi
-
 if git grep -q -I -E \
   'com[.]leofit(Tech|tech)|com[.]timefit[.]app|6757376637|729TVX5977|dev-manager-bd0b4' \
   -- android ios lib; then
-  fail 'Legacy or candidate production identity is present in implementation files.'
+  fail 'Production identity must be supplied at build time.'
 fi
 
 if git grep -q -I -E \
@@ -174,4 +173,4 @@ if ((failures > 0)); then
 fi
 
 printf '%s\n' \
-  'Bootstrap boundary validation passed: production identity, signing, secrets, and deployment remain disconnected.'
+  'Bootstrap boundary validation passed: release targeting is isolated and signing inputs remain external.'

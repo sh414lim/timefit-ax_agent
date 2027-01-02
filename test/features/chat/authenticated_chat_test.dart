@@ -1,14 +1,24 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:timefit_native/app/theme/app_theme.dart';
 import 'package:timefit_native/features/chat/application/chat_connection_controller.dart';
 import 'package:timefit_native/features/chat/application/chat_session_coordinator.dart';
+import 'package:timefit_native/features/chat/authenticated/authenticated_account_entry.dart';
+import 'package:timefit_native/features/chat/authenticated/authenticated_chat_app.dart';
 import 'package:timefit_native/features/chat/authenticated/authenticated_chat_backend.dart';
 import 'package:timefit_native/features/chat/authenticated/authenticated_chat_controller.dart';
 import 'package:timefit_native/features/chat/authenticated/authenticated_chat_store.dart';
 import 'package:timefit_native/features/chat/domain/schedule_preview.dart';
 import 'package:timefit_native/features/chat/infrastructure/production_chat_transport.dart';
+import 'package:timefit_native/src/app_environment.dart';
 
 const subject = '11111111-1111-4111-8111-111111111111';
 const sid = '22222222-2222-4222-8222-222222222222';
@@ -38,19 +48,57 @@ class Backend implements AuthenticatedChatBackend {
   ChatAuthIdentity? identityValue = identity;
   final events = StreamController<void>.broadcast(sync: true);
   Object? failure;
+  Object? signInFailure;
+  Completer<void>? signingIn;
+  Completer<void>? verifying;
+  bool emitSignedIn = true;
+  int signInCalls = 0;
+  int signedInVerifications = 0;
   Completer<void>? opening;
   int revision = 1;
   final openedIds = <String>[];
+  List<ChatOrganization> memberships = [organization];
+  ChatAccountSetup? setup;
+  ChatRegistration? registration;
+  int registrationCalls = 0;
+  final acceptedInvitations = <String>[];
   @override
   String? get currentBinding => identityValue?.binding;
   @override
   Stream<void> get changes => events.stream;
   @override
-  Future<ChatAuthIdentity?> verifyIdentity() async => identityValue;
+  Future<ChatAuthIdentity?> verifyIdentity() async {
+    if (identityValue != null) signedInVerifications++;
+    await verifying?.future;
+    return identityValue;
+  }
+
   @override
   Future<void> signIn(String email, String password) async {
+    signInCalls++;
+    await signingIn?.future;
+    if (signInFailure case final error?) throw error;
     identityValue = identity;
-    events.add(null);
+    if (emitSignedIn) events.add(null);
+  }
+
+  @override
+  Future<void> register(ChatRegistration value) async {
+    registrationCalls++;
+    registration = value;
+  }
+
+  @override
+  Future<ChatAccountSetup?> accountSetup(ChatAuthIdentity identity) async =>
+      setup;
+
+  @override
+  Future<void> acceptInvitation(
+    ChatAuthIdentity identity,
+    String invitationId,
+  ) async {
+    acceptedInvitations.add(invitationId);
+    memberships = [organization];
   }
 
   @override
@@ -64,7 +112,7 @@ class Backend implements AuthenticatedChatBackend {
   @override
   Future<List<ChatOrganization>> organizations(
     ChatAuthIdentity identity,
-  ) async => [organization];
+  ) async => memberships;
   @override
   Future<VerifiedChatGrant> openConversation(
     ChatAuthIdentity identity,
@@ -138,6 +186,92 @@ class Api implements ProductionChatApi, GroundedChatApi {
 }
 
 void main() {
+  test(
+    'registration uses the existing TimeFit edge function and role fields',
+    () async {
+      final bodies = <Object?>[];
+      final client = SupabaseClient(
+        'https://session.example.test',
+        'fixture-public-key',
+        httpClient: MockClient((request) async {
+          expect(request.method, 'POST');
+          expect(request.url.path, '/functions/v1/register-user');
+          bodies.add(jsonDecode(request.body));
+          return http.Response(
+            jsonEncode({'userId': subject}),
+            201,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      addTearDown(client.dispose);
+      final backend = SupabaseAuthenticatedChatBackend(client);
+      for (final role in ChatAccountRole.values) {
+        await backend.register(
+          ChatRegistration(
+            email: ' Test@Example.test ',
+            password: ' fixture-pass ',
+            displayName: ' 검수 계정 ',
+            role: role,
+            organizationName: ' 검수 매장 ',
+          ),
+        );
+      }
+      expect(bodies, [
+        for (final role in ChatAccountRole.values)
+          {
+            'email': 'test@example.test',
+            'password': ' fixture-pass ',
+            'displayName': '검수 계정',
+            'accountType': role.name,
+            'organizationName': role == ChatAccountRole.manager
+                ? '검수 매장'
+                : null,
+          },
+      ]);
+      expect(backend.currentBinding, isNull);
+    },
+  );
+
+  test(
+    'duplicate registration remains a single request with a safe error',
+    () async {
+      var requests = 0;
+      final client = SupabaseClient(
+        'https://session.example.test',
+        'fixture-public-key',
+        httpClient: MockClient((request) async {
+          requests++;
+          expect(request.url.path, '/functions/v1/register-user');
+          return http.Response(
+            '{"error":"A user with this email address has already been registered"}',
+            409,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      addTearDown(client.dispose);
+      await expectLater(
+        SupabaseAuthenticatedChatBackend(client).register(
+          const ChatRegistration(
+            email: 'test@example.test',
+            password: 'fixture-pass',
+            displayName: '검수 계정',
+            role: ChatAccountRole.employee,
+          ),
+        ),
+        throwsA(
+          isA<AuthenticatedChatFailure>().having(
+            (error) => error.code,
+            'code',
+            'account_exists',
+          ),
+        ),
+      );
+      expect(requests, 1);
+    },
+  );
+
   test('only explicit HTTPS and a publishable client key are accepted', () {
     AuthenticatedChatConfiguration config(String key, String url) =>
         AuthenticatedChatConfiguration(
@@ -209,6 +343,168 @@ void main() {
     );
   });
 
+  test('staging binds to the configured auth and schedule origins', () {
+    AuthenticatedChatConfiguration configure({
+      AppEnvironment environment = AppEnvironment.staging,
+      String auth = 'https://auth.qa.example.test',
+      String chat = 'https://ax.qa.example.test',
+      String? web,
+      bool localQa = false,
+      bool directory = false,
+      bool useProductionAuthForStaging = false,
+      bool stagingChatOnly = false,
+      ProductionChatModelProvider provider =
+          ProductionChatModelProvider.openAiApi,
+    }) => AuthenticatedChatConfiguration(
+      environment: environment,
+      supabaseOrigin: Uri.parse(auth),
+      chatOrigin: Uri.parse(chat),
+      publishableKey: 'sb_publishable_synthetic_public_fixture',
+      localQa: localQa,
+      useDirectory: directory,
+      useProductionAuthForStaging: useProductionAuthForStaging,
+      stagingChatOnly: stagingChatOnly,
+      modelProvider: provider,
+      scheduleWebOrigin: web == null ? null : Uri.parse(web),
+    );
+
+    const stagingWeb = 'https://schedule.qa.example.test';
+    final approved = configure(web: stagingWeb);
+    expect(approved.scheduleWebOrigin, Uri.parse(stagingWeb));
+    expect(
+      approved.isolatedStorageNamespace,
+      configure().isolatedStorageNamespace,
+    );
+    expect(
+      approved.isolatedStorageNamespace,
+      isNot(
+        configure(
+          chat: 'https://next-ax.qa.example.test',
+        ).isolatedStorageNamespace,
+      ),
+    );
+    expect(
+      approved.isolatedStorageNamespace,
+      isNot(
+        configure(
+          auth: 'https://next-auth.qa.example.test',
+        ).isolatedStorageNamespace,
+      ),
+    );
+    const productionAuth = 'https://xzcvgxnhospcedeebnsf.supabase.co';
+    final sharedAuth = configure(
+      auth: productionAuth,
+      web: stagingWeb,
+      useProductionAuthForStaging: true,
+    );
+    expect(sharedAuth.supabaseOrigin, Uri.parse(productionAuth));
+    expect(sharedAuth.isolatedStorageNamespace, isNotNull);
+    expect(
+      sharedAuth.isolatedStorageNamespace,
+      isNot(approved.isolatedStorageNamespace),
+    );
+    const productionWeb = 'https://timefit-omega.vercel.app';
+    expect(
+      configure(
+        auth: productionAuth,
+        web: productionWeb,
+        useProductionAuthForStaging: true,
+      ).scheduleWebOrigin,
+      Uri.parse(productionWeb),
+    );
+    expect(
+      configure(
+        auth: productionAuth,
+        useProductionAuthForStaging: true,
+        stagingChatOnly: true,
+      ).stagingChatOnly,
+      isTrue,
+    );
+
+    for (final rejected in [
+      () => configure(auth: productionAuth),
+      () => configure(useProductionAuthForStaging: true),
+      () => configure(web: stagingWeb, stagingChatOnly: true),
+      () => configure(
+        auth: productionAuth,
+        web: productionWeb,
+        useProductionAuthForStaging: true,
+        stagingChatOnly: true,
+      ),
+      () => configure(
+        auth: productionAuth,
+        web: '$productionWeb/path',
+        useProductionAuthForStaging: true,
+      ),
+      () => configure(
+        auth: productionAuth,
+        directory: true,
+        useProductionAuthForStaging: true,
+      ),
+      () => configure(
+        environment: AppEnvironment.dev,
+        auth: productionAuth,
+        useProductionAuthForStaging: true,
+      ),
+      () => configure(chat: 'https://timefit-omega.vercel.app'),
+      () => configure(web: 'https://timefit-omega.vercel.app'),
+      () => configure(web: 'https://username@schedule.qa.example.test'),
+      () => configure(chat: 'https://ax.qa.example.test/v1'),
+      () => configure(chat: 'https://ax.qa.example.test:8443'),
+      () => configure(chat: 'https://127.0.0.1'),
+      () => configure(auth: 'http://auth.qa.example.test'),
+      () => configure(directory: true),
+      () => configure(
+        localQa: true,
+        auth: 'https://127.0.0.1:8443',
+        chat: 'https://127.0.0.1:8444',
+      ),
+      () => configure(provider: ProductionChatModelProvider.delegatedSdk),
+      () => configure(environment: AppEnvironment.production),
+    ]) {
+      expect(rejected, throwsFormatException);
+    }
+  });
+
+  test(
+    'production chat requires a fixed public origin and production Auth',
+    () {
+      AuthenticatedChatConfiguration production({
+        String auth = 'https://xzcvgxnhospcedeebnsf.supabase.co',
+        String chat = 'https://ax.release.example.test',
+        bool useDirectory = false,
+        bool useProductionAuthForStaging = false,
+      }) => AuthenticatedChatConfiguration(
+        environment: AppEnvironment.production,
+        supabaseOrigin: Uri.parse(auth),
+        publishableKey: 'sb_publishable_synthetic_public_fixture',
+        chatOrigin: Uri.parse(chat),
+        useDirectory: useDirectory,
+        useProductionAuthForStaging: useProductionAuthForStaging,
+      );
+
+      expect(production().isolatedStorageNamespace, isNull);
+      const macMini = 'https://macmini.tailc4937a.ts.net:8443';
+      expect(production(chat: macMini).chatOrigin.port, 8443);
+      for (final rejected in [
+        () => production(auth: 'https://auth.qa.example.test'),
+        () => production(chat: 'https://timefit-ax-qa.tailc4937a.ts.net'),
+        () => production(chat: 'https://macmini.tailc4937a.ts.net'),
+        () => production(chat: 'https://macmini.tailc4937a.ts.net:10000'),
+        () => production(chat: '$macMini/v1'),
+        () => production(chat: macMini, useDirectory: true),
+        () => production(chat: 'https://timefit-omega.vercel.app'),
+        () => production(chat: 'https://127.0.0.1'),
+        () => production(chat: 'https://timefit-ax.internal'),
+        () => production(chat: 'https://ax.release.example.test/v1'),
+        () => production(useDirectory: true),
+        () => production(useProductionAuthForStaging: true),
+      ]) {
+        expect(rejected, throwsFormatException);
+      }
+    },
+  );
+
   test(
     'strict authority rejects forged binding, extra fields and noninteger revisions',
     () {
@@ -242,6 +538,274 @@ void main() {
     },
   );
 
+  testWidgets('signup validates fields and returns to login with the email', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final backend = Backend()..identityValue = null;
+    final controller = AuthenticatedChatController(
+      backend: backend,
+      store: AuthenticatedChatStore(Directory.systemTemp),
+      apiFactory: (_) => Api(),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: AuthenticatedAccountEntry(controller: controller),
+      ),
+    );
+    final submit = find.byKey(const ValueKey('ax-account-submit'));
+    final email = find.byKey(const ValueKey('ax-account-email'));
+    final password = find.byKey(const ValueKey('ax-account-password'));
+    await tester.tap(find.text('새 계정 만들기'));
+    await tester.pump(const Duration(milliseconds: 360));
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pump(const Duration(milliseconds: 360));
+    expect(find.text('이메일 주소를 입력해 주세요.'), findsOneWidget);
+    expect(backend.registrationCalls, 0);
+    await tester.enterText(email, 'fixture@example.test');
+    await tester.enterText(
+      find.byKey(const ValueKey('ax-account-name')),
+      '검수 계정',
+    );
+    await tester.enterText(password, 'fixture-pass');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pump(const Duration(milliseconds: 360));
+    expect(backend.registrationCalls, 1);
+    expect(backend.registration?.role, ChatAccountRole.employee);
+    expect(find.text('가입이 완료됐습니다. 같은 이메일로 로그인해 주세요.'), findsOneWidget);
+    expect(
+      tester.widget<TextFormField>(email).controller!.text,
+      'fixture@example.test',
+    );
+    expect(tester.widget<TextFormField>(password).controller!.text, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    unawaited(backend.events.close());
+  });
+
+  test('production consent gates chat before opening an outbox', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final root = await Directory.systemTemp.createTemp('ax-model-consent-');
+    final backend = Backend();
+    final api = Api();
+    final controller = AuthenticatedChatController(
+      backend: backend,
+      store: AuthenticatedChatStore(root),
+      apiFactory: (_) => api,
+      modelConsentPreferences: preferences,
+    );
+    addTearDown(() async {
+      await controller.closePreservingData();
+      await backend.events.close();
+      await root.delete(recursive: true);
+    });
+
+    await controller.refresh();
+    expect(controller.hasVerifiedIdentity, isTrue);
+    expect(controller.needsModelConsent, isTrue);
+    expect(backend.openedIds, isEmpty);
+    expect(controller.resources, isNull);
+
+    await controller.allowModelSharing();
+    expect(controller.needsModelConsent, isFalse);
+    expect(backend.openedIds, hasLength(1));
+    expect(controller.resources?.usable, isTrue);
+    expect(preferences.getKeys(), hasLength(1));
+
+    await controller.refresh();
+    expect(controller.needsModelConsent, isFalse);
+    expect(api.sends, 0);
+  });
+
+  group('account entry transition', () {
+    late Directory root;
+    late Backend backend;
+    late AuthenticatedChatController controller;
+
+    setUp(() async {
+      root = await Directory.systemTemp.createTemp('ax-account-entry-');
+      backend = Backend()..identityValue = null;
+    });
+
+    AuthenticatedChatController createController() =>
+        controller = AuthenticatedChatController(
+          backend: backend,
+          store: AuthenticatedChatStore(
+            root,
+            conversationId: () => conversation,
+          ),
+          apiFactory: (_) => Api(),
+        );
+
+    tearDown(() async {
+      await backend.events.close();
+      await root.delete(recursive: true);
+    });
+
+    Future<void> waitFor(bool Function() ready) async {
+      for (var attempt = 0; attempt < 200; attempt++) {
+        if (ready()) return;
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      fail('Account entry did not reach the expected state.');
+    }
+
+    test(
+      'a corrected retry stays in workspace preparation through a late auth event',
+      () async {
+        createController().start();
+        await controller.refresh();
+        backend.signInFailure = const AuthenticatedChatFailure(
+          'invalid_credentials',
+        );
+        await controller.signIn(
+          'fixture@example.test',
+          'incorrect-fixture-pass',
+        );
+        expect(controller.errorCode, 'invalid_credentials');
+        expect(controller.entryProgress, isNull);
+        final opening = Completer<void>();
+        final verifying = Completer<void>();
+        final signingIn = Completer<void>();
+        backend
+          ..signInFailure = null
+          ..opening = opening
+          ..emitSignedIn = false
+          ..signingIn = signingIn;
+        final operation = controller.signIn(
+          'fixture@example.test',
+          'fixture-pass',
+        );
+        try {
+          expect(controller.entryProgress, AccountEntryProgress.signingIn);
+          await controller.signIn('fixture@example.test', 'fixture-pass');
+          await waitFor(() => backend.signInCalls == 2);
+          backend.verifying = verifying;
+          signingIn.complete();
+          await waitFor(() => backend.signedInVerifications == 1);
+          expect(
+            controller.entryProgress,
+            AccountEntryProgress.preparingWorkspace,
+          );
+          backend.events.add(null);
+          verifying.complete();
+          await waitFor(() => backend.openedIds.isNotEmpty);
+          expect(
+            controller.entryProgress,
+            AccountEntryProgress.preparingWorkspace,
+          );
+          expect(controller.errorCode, isNull);
+          opening.complete();
+          await operation;
+          expect(controller.entryProgress, isNull);
+          expect(controller.resources?.usable, isTrue);
+          expect(backend.openedIds, [conversation]);
+          expect(backend.signedInVerifications, 1);
+        } finally {
+          for (final gate in [opening, verifying, signingIn]) {
+            if (!gate.isCompleted) gate.complete();
+          }
+          await operation;
+          await controller.closePreservingData();
+        }
+      },
+    );
+
+    testWidgets(
+      'the login error appears only after rejection and can be retried',
+      (tester) async {
+        final first = Completer<void>();
+        final second = Completer<void>();
+        backend
+          ..signingIn = first
+          ..signInFailure = const AuthenticatedChatFailure(
+            'invalid_credentials',
+          );
+        final submit = find.byKey(const ValueKey('ax-account-submit'));
+        final email = find.byKey(const ValueKey('ax-account-email'));
+        final password = find.byKey(const ValueKey('ax-account-password'));
+        final error = find.text('이메일 또는 비밀번호를 다시 확인해 주세요.');
+        await tester.pumpWidget(
+          AuthenticatedChatApp(controller: createController()),
+        );
+        await tester.pumpAndSettle();
+        try {
+          await tester.enterText(email, 'fixture@example.test');
+          await tester.enterText(password, 'fixture-pass');
+          await tester.ensureVisible(submit);
+          final repeat = tester.widget<FilledButton>(submit).onPressed!;
+          await tester.tap(submit);
+          repeat();
+          await tester.pump();
+          expect(find.text('로그인 중'), findsOneWidget);
+          expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+          expect(error, findsNothing);
+          expect(backend.signInCalls, 1);
+
+          first.complete();
+          await tester.pumpAndSettle();
+          expect(error, findsOneWidget);
+          expect(
+            tester.widget<TextFormField>(email).controller!.text,
+            'fixture@example.test',
+          );
+          expect(backend.openedIds, isEmpty);
+
+          backend.signingIn = second;
+          await tester.enterText(password, 'second-fixture-pass');
+          await tester.ensureVisible(submit);
+          await tester.tap(submit);
+          await tester.pump();
+          expect(find.text('로그인 중'), findsOneWidget);
+          expect(error, findsNothing);
+          expect(backend.signInCalls, 2);
+          second.complete();
+          await tester.pumpAndSettle();
+          expect(error, findsOneWidget);
+        } finally {
+          if (!first.isCompleted) first.complete();
+          if (!second.isCompleted) second.complete();
+          await tester.pump();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+        }
+      },
+    );
+
+    test(
+      'a saved session restores through the same workspace without signing in',
+      () async {
+        backend.identityValue = identity;
+        final verifying = Completer<void>();
+        backend.verifying = verifying;
+        createController().start();
+        try {
+          expect(
+            controller.entryProgress,
+            AccountEntryProgress.restoringSession,
+          );
+          backend.events.add(null);
+          verifying.complete();
+          await waitFor(() => controller.entryProgress == null);
+          expect(controller.resources?.usable, isTrue);
+          expect(backend.signInCalls, 0);
+          expect(backend.openedIds, [conversation]);
+        } finally {
+          if (!verifying.isCompleted) verifying.complete();
+          await controller.closePreservingData();
+        }
+      },
+    );
+  });
+
   group('real disk, auth lifecycle, existing outbox executor', () {
     late Directory root;
     late AuthenticatedChatStore store;
@@ -272,6 +836,40 @@ void main() {
       await backend.events.close();
       await root.delete(recursive: true);
     });
+
+    test(
+      'signup alone grants no chat access and an invite requires acceptance',
+      () async {
+        backend.identityValue = null;
+        backend.memberships = [];
+        backend.setup = ChatAccountSetup(
+          role: ChatAccountRole.employee,
+          employeeCode: 'FIXTURE1',
+          invite: ChatInvitation(id: sid, organizationName: organization.name),
+        );
+        final controller = create();
+        const registration = ChatRegistration(
+          email: 'test@example.test',
+          password: 'fixture-pass',
+          displayName: '검수 계정',
+          role: ChatAccountRole.employee,
+        );
+        expect(await controller.register(registration), isTrue);
+        expect(controller.hasVerifiedIdentity, isFalse);
+        expect(backend.openedIds, isEmpty);
+        await controller.signIn(registration.email, registration.password);
+        expect(controller.hasVerifiedIdentity, isTrue);
+        expect(controller.errorCode, 'no_active_membership');
+        expect(controller.accountSetup?.invite?.id, sid);
+        expect(backend.openedIds, isEmpty);
+        await controller.acceptInvitation();
+        await controller.acceptInvitation();
+        expect(backend.acceptedInvitations, [sid]);
+        expect(backend.openedIds, [conversation]);
+        expect(controller.state, LocalChatSessionState.active);
+        expect(controller.accountSetup, isNull);
+      },
+    );
 
     test('RPC timeout retries the persisted conversation UUID', () async {
       backend.failure = TimeoutException('synthetic');

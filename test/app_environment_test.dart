@@ -11,9 +11,12 @@ void main() {
     expect(AppEnvironment.staging.isRunnable, isTrue);
   });
 
-  test('production remains unavailable until identity approval', () {
-    expect(AppEnvironment.production.configurationKey, isNull);
-    expect(AppEnvironment.production.expectedEntrypoint, isNull);
-    expect(AppEnvironment.production.isRunnable, isFalse);
+  test('production selects its dedicated entrypoint', () {
+    expect(AppEnvironment.production.configurationKey, 'production');
+    expect(
+      AppEnvironment.production.expectedEntrypoint,
+      'lib/main_production.dart',
+    );
+    expect(AppEnvironment.production.isRunnable, isTrue);
   });
 }

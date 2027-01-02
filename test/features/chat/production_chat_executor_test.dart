@@ -94,7 +94,7 @@ void main() {
   });
   tearDown(() => db.close());
 
-  OutboxWorker worker() => OutboxWorker(
+  OutboxWorker worker({void Function(String?)? onDispatch}) => OutboxWorker(
     dao: db.outboxDao,
     scope: 'test-${identityHashCode(db)}',
     clock: () => now,
@@ -106,6 +106,7 @@ void main() {
       scope: scope,
       clock: () => now,
       isCurrentSession: () => current,
+      onDispatch: onDispatch,
     ),
   );
 
@@ -305,7 +306,9 @@ void main() {
         'timeout',
         commandSent: true,
       );
-      await worker().wake();
+      final dispatchEvents = <String?>[];
+      await worker(onDispatch: dispatchEvents.add).wake();
+      expect(dispatchEvents, [requestId, null]);
       expect(api.sends, 1);
       expect(
         (await db.outboxDao.getAll()).single.lastErrorCode,
@@ -314,15 +317,16 @@ void main() {
       await db.close();
       db = AppDatabase(NativeDatabase(File('${dir.path}/app.sqlite')));
       now = now.add(const Duration(seconds: 2));
-      await worker().wake();
+      await worker(onDispatch: dispatchEvents.add).wake();
       expect(api.sends, 1);
       expect(await db.outboxDao.getAll(), hasLength(1));
       expect((await db.messageDao.getAll()).single.deliveryState, 'pending');
       // A later durable lookup resolves the same ID without another send.
       api.result = turn('complete');
       now = now.add(const Duration(seconds: 2));
-      await worker().wake();
+      await worker(onDispatch: dispatchEvents.add).wake();
       expect(api.sends, 1);
+      expect(dispatchEvents, [requestId, null]);
       expect(await db.messageDao.getAll(), hasLength(2));
       expect((await db.outboxDao.getAll()).single.state, 'completed');
     },

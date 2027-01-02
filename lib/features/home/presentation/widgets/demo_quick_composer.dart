@@ -48,6 +48,7 @@ class DemoQuickComposer extends StatelessWidget {
     this.sendEnabled = true,
     this.hologram = false,
     this.compactHologram = false,
+    this.showAttachment = true,
     super.key,
   });
 
@@ -59,6 +60,7 @@ class DemoQuickComposer extends StatelessWidget {
   final bool sendEnabled;
   final bool hologram;
   final bool compactHologram;
+  final bool showAttachment;
 
   /// A viewport bound, not a line or text-length limit. Return, selection and
   /// composing text keep the same TextField state when the keyboard changes.
@@ -116,7 +118,9 @@ class DemoQuickComposer extends StatelessWidget {
                 '메시지는 ${ComposerController.maximumLength}자까지 보낼 수 있어요.',
               ),
           ],
-          onAttach: () => _showAttachmentNotice(context, hologram: true),
+          onAttach: showAttachment
+              ? () => _showAttachmentNotice(context, hologram: true)
+              : null,
         ),
       );
     }

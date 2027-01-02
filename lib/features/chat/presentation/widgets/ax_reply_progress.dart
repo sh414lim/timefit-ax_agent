@@ -40,6 +40,98 @@ class AxReplyLayout extends StatelessWidget {
   }
 }
 
+class AxPreparingReply extends StatefulWidget {
+  const AxPreparingReply({super.key});
+
+  @override
+  State<AxPreparingReply> createState() => _AxPreparingReplyState();
+}
+
+class _AxPreparingReplyState extends State<AxPreparingReply>
+    with SingleTickerProviderStateMixin {
+  late final _cycle = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  );
+  bool _animate = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _animate =
+        !MediaQuery.disableAnimationsOf(context) && TickerMode.of(context);
+    if (_animate && !_cycle.isAnimating) {
+      _cycle.repeat();
+    } else if (!_animate) {
+      _cycle.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _cycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = AxHologramStyle.of(context);
+    return AxReplyLayout(
+      child: Semantics(
+        container: true,
+        liveRegion: true,
+        label: 'AX가 답변을 준비 중입니다',
+        child: ExcludeSemantics(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: style.fill,
+              borderRadius: const BorderRadiusDirectional.only(
+                topStart: Radius.circular(5),
+                topEnd: Radius.circular(15),
+                bottomStart: Radius.circular(15),
+                bottomEnd: Radius.circular(15),
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+              child: Wrap(
+                spacing: 9,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('답변 준비 중', style: style.type(13, 18)),
+                  AnimatedBuilder(
+                    animation: _cycle,
+                    builder: (context, child) => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 4,
+                      children: [
+                        for (var index = 0; index < 3; index++)
+                          Opacity(
+                            opacity:
+                                !_animate || (_cycle.value * 3).floor() == index
+                                ? 1
+                                : .4,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: style.accent,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const SizedBox.square(dimension: 4),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class AxReplyProgress extends StatelessWidget {
   const AxReplyProgress({
     required this.stage,

@@ -13,9 +13,9 @@ enum AppEnvironment {
   ),
   production(
     displayName: 'TimeFit',
-    configurationKey: null,
-    expectedEntrypoint: null,
-    isRunnable: false,
+    configurationKey: 'production',
+    expectedEntrypoint: 'lib/main_production.dart',
+    isRunnable: true,
   );
 
   const AppEnvironment({

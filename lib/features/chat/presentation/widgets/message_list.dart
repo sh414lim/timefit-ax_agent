@@ -23,6 +23,8 @@ class MessageList extends StatefulWidget {
     this.axBranding = false,
     this.hologram = false,
     this.requestProgress,
+    this.activeDispatchId,
+    this.showOnlineQueue = false,
     this.onCheckRequestStatus,
     this.onOpenGrounding,
     super.key,
@@ -32,6 +34,8 @@ class MessageList extends StatefulWidget {
   final bool axBranding;
   final bool hologram;
   final AxRequestProgress? requestProgress;
+  final String? activeDispatchId;
+  final bool showOnlineQueue;
   final Future<bool> Function(AxRequestProgress)? onCheckRequestStatus;
   final OpenGrounding? onOpenGrounding;
   final ScrollController? scrollController;
@@ -226,6 +230,11 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final hologram = widget.hologram;
+    final replySequences = {
+      if (hologram)
+        for (final message in widget.messages)
+          if (!message.isMine) message.sequence,
+    };
     final double pad = hologram
         ? AxHologramStyle.pagePadding(MediaQuery.sizeOf(context).width)
         : 16;
@@ -267,6 +276,24 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
                           message.deliveryState == MessageDeliveryState.failed
                       ? AxRequestStage.deliveryUnknown
                       : null);
+              final knownPending =
+                  message.requestStatus == ChatRequestStatus.responsePending;
+              // The production receipt stores the user's odd sequence and its
+              // assistant response immediately after it in the same timeline.
+              final responseArrived =
+                  message.sequence != null &&
+                  replySequences.contains(message.sequence! + 1);
+              final showPreparation =
+                  hologram &&
+                  message.isMine &&
+                  stage == null &&
+                  (knownPending
+                      ? !responseArrived
+                      : message.deliveryState == MessageDeliveryState.pending &&
+                            (message.clientMessageId ==
+                                    widget.activeDispatchId ||
+                                (widget.showOnlineQueue &&
+                                    message.requestStatus == null)));
               final canCheck =
                   matching != null && widget.onCheckRequestStatus != null;
               final canRetry =
@@ -319,8 +346,18 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
                       axBranding: widget.axBranding,
                       hologram: hologram,
                       requestStage: matching?.stage,
+                      hideQueueStatus:
+                          hologram && (showPreparation || knownPending),
                     ),
-                  if (hologram &&
+                  if (showPreparation) ...[
+                    const SizedBox(height: 17),
+                    AxPreparingReply(
+                      key: ValueKey((
+                        'preparing-reply',
+                        message.clientMessageId,
+                      )),
+                    ),
+                  ] else if (hologram &&
                       stage != null &&
                       stage != AxRequestStage.completed) ...[
                     const SizedBox(height: 17),

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../app/theme/ax_hologram_style.dart';
@@ -36,6 +37,7 @@ class ChatScreen extends StatefulWidget {
     this.compactKeyboardLayout = false,
     this.savesLocallyOnly = false,
     this.connectionController,
+    this.activeDispatch,
     this.requestProgress,
     this.onCheckRequestStatus,
     this.onOpenGrounding,
@@ -61,6 +63,7 @@ class ChatScreen extends StatefulWidget {
     this.compactKeyboardLayout = false,
     this.savesLocallyOnly = false,
     this.connectionController,
+    this.activeDispatch,
     this.requestProgress,
     this.onCheckRequestStatus,
     this.onOpenGrounding,
@@ -86,6 +89,7 @@ class ChatScreen extends StatefulWidget {
   final bool compactKeyboardLayout;
   final bool savesLocallyOnly;
   final ChatConnectionController? connectionController;
+  final ValueListenable<String?>? activeDispatch;
   final AxRequestProgress? requestProgress;
 
   /// Look up the same request without submitting it again. Return true only
@@ -112,11 +116,16 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _bindHistoryController();
     _bindConnectionController();
+    widget.activeDispatch?.addListener(_handleActiveDispatch);
   }
 
   @override
   void didUpdateWidget(ChatScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeDispatch != widget.activeDispatch) {
+      oldWidget.activeDispatch?.removeListener(_handleActiveDispatch);
+      widget.activeDispatch?.addListener(_handleActiveDispatch);
+    }
     if (oldWidget.messages != widget.messages ||
         oldWidget.repository != widget.repository ||
         oldWidget.conversationId != widget.conversationId) {
@@ -150,10 +159,15 @@ class _ChatScreenState extends State<ChatScreen> {
     if (mounted) setState(() {});
   }
 
+  void _handleActiveDispatch() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     _historyController?.removeListener(_handleHistoryState);
     _connectionController?.removeListener(_handleConnectionState);
+    widget.activeDispatch?.removeListener(_handleActiveDispatch);
     super.dispose();
   }
 
@@ -333,6 +347,13 @@ class _ChatScreenState extends State<ChatScreen> {
               axBranding: widget.axBranding,
               hologram: widget.hologram,
               requestProgress: widget.hologram ? scopedProgress : null,
+              showOnlineQueue:
+                  widget.activeDispatch != null &&
+                  _connectionController?.state.rpcAvailable == true,
+              activeDispatchId:
+                  _connectionController?.state.rpcAvailable == true
+                  ? widget.activeDispatch?.value
+                  : null,
               onCheckRequestStatus: widget.onCheckRequestStatus,
               onOpenGrounding: _connectionController?.state.showBanner == true
                   ? null

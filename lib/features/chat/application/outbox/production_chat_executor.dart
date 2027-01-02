@@ -22,6 +22,7 @@ final class ProductionChatExecutor implements CommandExecutor {
     required this.scope,
     required this.isCurrentSession,
     required this.clock,
+    this.onDispatch,
   }) : _database = database,
        _session = session;
 
@@ -31,6 +32,7 @@ final class ProductionChatExecutor implements CommandExecutor {
   final ProductionChatScope scope;
   final bool Function() isCurrentSession;
   final DateTime Function() clock;
+  final void Function(String? requestId)? onDispatch;
 
   static const _dispatchMarker = 'production_dispatch_started';
   static const _unknown = 'production_outcome_unknown';
@@ -45,6 +47,7 @@ final class ProductionChatExecutor implements CommandExecutor {
   @override
   Future<CommandExecutionResult> execute(OutboxExecutionCommand command) async {
     var attempted = false;
+    var dispatching = false;
     try {
       if (command.commandType != 'local_send_text_v1' ||
           command.id != command.clientRequestId ||
@@ -98,7 +101,9 @@ final class ProductionChatExecutor implements CommandExecutor {
           );
         });
         attempted = true;
+        dispatching = true;
         try {
+          onDispatch?.call(command.id);
           turn = await api.send(scope, command.id, payload.bodyText);
         } on ProductionChatFailure catch (failure) {
           if (!failure.commandSent) {
@@ -192,6 +197,13 @@ final class ProductionChatExecutor implements CommandExecutor {
             LocalRepositoryFailure.sessionClosed,
           );
         }
+        if (receipt.state == 'pending') {
+          await (_database.update(
+            _database.outboxCommands,
+          )..where((row) => row.id.equals(command.id))).write(
+            const OutboxCommandsCompanion(lastErrorCode: Value(_pending)),
+          );
+        }
       });
       return turn.state == 'pending'
           ? _deferred(_pending)
@@ -232,6 +244,8 @@ final class ProductionChatExecutor implements CommandExecutor {
         ExecutionDisposition.authRequired,
         errorCode: _unknown,
       );
+    } finally {
+      if (dispatching) onDispatch?.call(null);
     }
   }
 

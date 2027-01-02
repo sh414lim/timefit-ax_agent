@@ -52,6 +52,7 @@
 		47CFAD5BBA3B061C27964BCE /* Pods-Runner.profile-dev.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile-dev.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile-dev.xcconfig"; sourceTree = "<group>"; };
 		5AD86862A69D396977580778 /* Pods-Runner.profile-staging.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile-staging.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile-staging.xcconfig"; sourceTree = "<group>"; };
 		6A0EA8ECB78A8146B368D268 /* Pods-Runner.release-staging.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release-staging.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release-staging.xcconfig"; sourceTree = "<group>"; };
+		D20000000000000000000006 /* Pods-Runner.release-production.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release-production.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release-production.xcconfig"; sourceTree = "<group>"; };
 		74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		7500404774F5FF3BC6B58299 /* Pods-Runner.release-dev.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release-dev.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release-dev.xcconfig"; sourceTree = "<group>"; };
@@ -74,8 +75,10 @@
 		D10000000000000000000004 /* Profile-staging.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = "Profile-staging.xcconfig"; path = "Flutter/Profile-staging.xcconfig"; sourceTree = "<group>"; };
 		D10000000000000000000005 /* Release-dev.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = "Release-dev.xcconfig"; path = "Flutter/Release-dev.xcconfig"; sourceTree = "<group>"; };
 		D10000000000000000000006 /* Release-staging.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = "Release-staging.xcconfig"; path = "Flutter/Release-staging.xcconfig"; sourceTree = "<group>"; };
+		D20000000000000000000004 /* Release-production.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = "Release-production.xcconfig"; path = "Flutter/Release-production.xcconfig"; sourceTree = "<group>"; };
 		DE7071CD95B7E9EFDFDFCE13 /* Pods-RunnerTests.debug-staging.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug-staging.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug-staging.xcconfig"; sourceTree = "<group>"; };
 		F3D7DE7E201954340C824278 /* Pods-RunnerTests.release-staging.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release-staging.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release-staging.xcconfig"; sourceTree = "<group>"; };
+		D20000000000000000000005 /* Pods-RunnerTests.release-production.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release-production.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release-production.xcconfig"; sourceTree = "<group>"; };
 		FA8F687E45397D9ABFB1DD0B /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -106,12 +109,14 @@
 				CBA64096CDB5E754B2FEEBEE /* Pods-Runner.debug-staging.xcconfig */,
 				7500404774F5FF3BC6B58299 /* Pods-Runner.release-dev.xcconfig */,
 				6A0EA8ECB78A8146B368D268 /* Pods-Runner.release-staging.xcconfig */,
+				D20000000000000000000006 /* Pods-Runner.release-production.xcconfig */,
 				47CFAD5BBA3B061C27964BCE /* Pods-Runner.profile-dev.xcconfig */,
 				5AD86862A69D396977580778 /* Pods-Runner.profile-staging.xcconfig */,
 				82269B4F60BA84717490CF8D /* Pods-RunnerTests.debug-dev.xcconfig */,
 				DE7071CD95B7E9EFDFDFCE13 /* Pods-RunnerTests.debug-staging.xcconfig */,
 				8A3D25C3212897350D88EE86 /* Pods-RunnerTests.release-dev.xcconfig */,
 				F3D7DE7E201954340C824278 /* Pods-RunnerTests.release-staging.xcconfig */,
+				D20000000000000000000005 /* Pods-RunnerTests.release-production.xcconfig */,
 				A301BFE4B3E44030C75A493E /* Pods-RunnerTests.profile-dev.xcconfig */,
 				18979A7E1A8E6E632C48FEF4 /* Pods-RunnerTests.profile-staging.xcconfig */,
 			);
@@ -136,6 +141,7 @@
 				D10000000000000000000004 /* Profile-staging.xcconfig */,
 				D10000000000000000000005 /* Release-dev.xcconfig */,
 				D10000000000000000000006 /* Release-staging.xcconfig */,
+				D20000000000000000000004 /* Release-production.xcconfig */,
 				9740EEB21CF90195004384FC /* Debug.xcconfig */,
 				7AFA3C8E1D35360C0083082E /* Release.xcconfig */,
 				9740EEB31CF90195004384FC /* Generated.xcconfig */,
@@ -592,6 +598,25 @@
 			};
 			name = "Release-staging";
 		};
+		D20000000000000000000001 /* Release-production */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = D20000000000000000000005 /* Pods-RunnerTests.release-production.xcconfig */;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(TIMEFIT_PRODUCTION_BUNDLE_IDENTIFIER).RunnerTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
+				TIMEFIT_DISPLAY_NAME = TimeFit;
+				TIMEFIT_ENVIRONMENT = production;
+				TIMEFIT_EXPECTED_FLUTTER_TARGET = lib/main_production.dart;
+			};
+			name = "Release-production";
+		};
 		4FB287D1172860C22FCF23BA /* Release-staging */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -648,6 +673,63 @@
 				VALIDATE_PRODUCT = YES;
 			};
 			name = "Release-staging";
+		};
+		D20000000000000000000002 /* Release-production */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++0x";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu99;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TIMEFIT_DISPLAY_NAME = TimeFit;
+				TIMEFIT_ENVIRONMENT = production;
+				TIMEFIT_EXPECTED_FLUTTER_TARGET = lib/main_production.dart;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = "Release-production";
 		};
 		7DEA3426BE38058EDBD687A8 /* Profile-staging */ = {
 			isa = XCBuildConfiguration;
@@ -1057,6 +1139,30 @@
 			};
 			name = "Release-staging";
 		};
+		D20000000000000000000003 /* Release-production */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = D20000000000000000000004 /* Release-production.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_MODULES = YES;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				ENABLE_BITCODE = NO;
+				INFOPLIST_FILE = Runner/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(TIMEFIT_PRODUCTION_BUNDLE_IDENTIFIER)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				TIMEFIT_DISPLAY_NAME = TimeFit;
+				TIMEFIT_ENVIRONMENT = production;
+				TIMEFIT_EXPECTED_FLUTTER_TARGET = lib/main_production.dart;
+				VERSIONING_SYSTEM = "apple-generic";
+			};
+			name = "Release-production";
+		};
 		FE91CDDAB52B3775F9375A9C /* Release-dev */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = D10000000000000000000005 /* Release-dev.xcconfig */;
@@ -1091,6 +1197,7 @@
 				B38D9C038D1260395EEC70A6 /* Debug-staging */,
 				E3349F52FEB36D7DB1A1B016 /* Release-dev */,
 				327E8D1384DD493608926161 /* Release-staging */,
+				D20000000000000000000001 /* Release-production */,
 				21DAA464EC16D80B580B7EF5 /* Profile-dev */,
 				981C91494D4C57CC5A36B2A6 /* Profile-staging */,
 			);
@@ -1104,6 +1211,7 @@
 				EDAA9205CF159B2ED2F0F97B /* Debug-staging */,
 				25AA7548CFC5F04C3F8A2AEF /* Release-dev */,
 				4FB287D1172860C22FCF23BA /* Release-staging */,
+				D20000000000000000000002 /* Release-production */,
 				938D3B58D14F28BF1CBBBE6B /* Profile-dev */,
 				7DEA3426BE38058EDBD687A8 /* Profile-staging */,
 			);
@@ -1117,6 +1225,7 @@
 				906FC29B0D78618BF74BA49E /* Debug-staging */,
 				FE91CDDAB52B3775F9375A9C /* Release-dev */,
 				F65EC334FA341CEA7947017F /* Release-staging */,
+				D20000000000000000000003 /* Release-production */,
 				29A5866B6B6301385C560D56 /* Profile-dev */,
 				BB037F3C471E30224E0FC9C0 /* Profile-staging */,
 			);
