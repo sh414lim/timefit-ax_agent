@@ -46,15 +46,17 @@ Map<String, dynamic> grantValue({
 
 class Backend implements AuthenticatedChatBackend {
   ChatAuthIdentity? identityValue = identity;
-  final events = StreamController<void>.broadcast(sync: true);
+  final events = StreamController<ChatAuthChange>.broadcast(sync: true);
   Object? failure;
   Object? signInFailure;
+  Object? verificationFailure;
   Completer<void>? signingIn;
   Completer<void>? verifying;
   bool emitSignedIn = true;
   int signInCalls = 0;
   int signedInVerifications = 0;
   Completer<void>? opening;
+  void Function()? onOpen;
   int revision = 1;
   final openedIds = <String>[];
   List<ChatOrganization> memberships = [organization];
@@ -65,11 +67,12 @@ class Backend implements AuthenticatedChatBackend {
   @override
   String? get currentBinding => identityValue?.binding;
   @override
-  Stream<void> get changes => events.stream;
+  Stream<ChatAuthChange> get changes => events.stream;
   @override
   Future<ChatAuthIdentity?> verifyIdentity() async {
     if (identityValue != null) signedInVerifications++;
     await verifying?.future;
+    if (verificationFailure case final error?) throw error;
     return identityValue;
   }
 
@@ -79,7 +82,7 @@ class Backend implements AuthenticatedChatBackend {
     await signingIn?.future;
     if (signInFailure case final error?) throw error;
     identityValue = identity;
-    if (emitSignedIn) events.add(null);
+    if (emitSignedIn) events.add(ChatAuthChange.sessionNotification);
   }
 
   @override
@@ -104,7 +107,7 @@ class Backend implements AuthenticatedChatBackend {
   @override
   Future<void> signOut() async {
     identityValue = null;
-    events.add(null);
+    events.add(ChatAuthChange.sessionNotification);
   }
 
   @override
@@ -120,6 +123,7 @@ class Backend implements AuthenticatedChatBackend {
     String conversationId,
   ) async {
     openedIds.add(conversationId);
+    onOpen?.call();
     await opening?.future;
     if (failure != null) throw failure!;
     return VerifiedChatGrant.decode(
@@ -614,7 +618,19 @@ void main() {
     expect(backend.openedIds, isEmpty);
     expect(controller.resources, isNull);
 
+    AccountEntryProgress? progressWhenOpening;
+    bool? consentVisibleWhenOpening;
+    backend.onOpen = () {
+      progressWhenOpening = controller.entryProgress;
+      consentVisibleWhenOpening = controller.needsModelConsent;
+    };
+    final entering = controller.allowModelSharing();
+    expect(controller.entryProgress, AccountEntryProgress.enteringWorkspace);
     await controller.allowModelSharing();
+    await entering;
+    expect(progressWhenOpening, AccountEntryProgress.enteringWorkspace);
+    expect(consentVisibleWhenOpening, isFalse);
+    expect(controller.entryProgress, isNull);
     expect(controller.needsModelConsent, isFalse);
     expect(backend.openedIds, hasLength(1));
     expect(controller.resources?.usable, isTrue);
@@ -659,6 +675,89 @@ void main() {
     }
 
     test(
+      'a background auth error cannot cancel a successful sign-in',
+      () async {
+        createController().start();
+        await controller.refresh();
+        final verifying = Completer<void>();
+        backend.verifying = verifying;
+        final transitions = <AccountEntryProgress?>[];
+        controller.addListener(() {
+          if (transitions.isEmpty ||
+              transitions.last != controller.entryProgress) {
+            transitions.add(controller.entryProgress);
+          }
+        });
+        final operation = controller.signIn(
+          'fixture@example.test',
+          'fixture-pass',
+        );
+        try {
+          await waitFor(() => backend.signedInVerifications == 1);
+          expect(
+            controller.entryProgress,
+            AccountEntryProgress.preparingWorkspace,
+          );
+          backend.events.addError(
+            StateError('synthetic background refresh error'),
+          );
+          expect(controller.errorCode, isNull);
+          verifying.complete();
+          expect(await operation, isNull);
+          expect(transitions, [
+            AccountEntryProgress.signingIn,
+            AccountEntryProgress.preparingWorkspace,
+            null,
+          ]);
+          expect(controller.resources?.usable, isTrue);
+          expect(backend.openedIds, [conversation]);
+          expect(backend.signInCalls, 1);
+        } finally {
+          if (!verifying.isCompleted) verifying.complete();
+          await operation;
+          await controller.closePreservingData();
+        }
+      },
+    );
+
+    test(
+      'settled sign-in ignores a repeated notification for the same session',
+      () async {
+        createController().start();
+        try {
+          await controller.signIn('fixture@example.test', 'fixture-pass');
+          final admitted = controller.resources;
+          expect(admitted?.usable, isTrue);
+          backend.events.add(ChatAuthChange.sessionNotification);
+          backend.events.add(ChatAuthChange.sessionNotification);
+          // An explicit operation drains prior work on the controller queue.
+          await controller.register(
+            const ChatRegistration(
+              email: 'fixture@example.test',
+              password: 'fixture-pass',
+              displayName: '검수 계정',
+              role: ChatAccountRole.employee,
+            ),
+          );
+          expect(controller.resources, same(admitted));
+          expect(backend.openedIds, [conversation]);
+          expect(backend.signInCalls, 1);
+
+          backend.revision++;
+          backend.events.add(ChatAuthChange.revalidate);
+          await waitFor(
+            () =>
+                controller.resources?.usable == true &&
+                controller.resources != admitted,
+          );
+          expect(backend.openedIds, [conversation, conversation]);
+        } finally {
+          await controller.closePreservingData();
+        }
+      },
+    );
+
+    test(
       'a corrected retry stays in workspace preparation through a late auth event',
       () async {
         createController().start();
@@ -695,7 +794,7 @@ void main() {
             controller.entryProgress,
             AccountEntryProgress.preparingWorkspace,
           );
-          backend.events.add(null);
+          backend.events.add(ChatAuthChange.sessionNotification);
           verifying.complete();
           await waitFor(() => backend.openedIds.isNotEmpty);
           expect(
@@ -784,6 +883,18 @@ void main() {
       'a saved session restores through the same workspace without signing in',
       () async {
         backend.identityValue = identity;
+        final another = ChatOrganization(
+          id: '99999999-9999-4999-8999-999999999999',
+          name: '다른 합성 조직',
+        );
+        backend.memberships = [another, organization];
+        const savedConversation = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        final saved = AuthenticatedChatStore(
+          root,
+          conversationId: () => savedConversation,
+        );
+        await saved.selectOrganization(identity, organization.id);
+        await saved.conversation(identity, organization.id);
         final verifying = Completer<void>();
         backend.verifying = verifying;
         createController().start();
@@ -792,18 +903,105 @@ void main() {
             controller.entryProgress,
             AccountEntryProgress.restoringSession,
           );
-          backend.events.add(null);
+          backend.events.add(ChatAuthChange.sessionNotification);
           verifying.complete();
           await waitFor(() => controller.entryProgress == null);
           expect(controller.resources?.usable, isTrue);
+          expect(controller.organization, same(organization));
           expect(backend.signInCalls, 0);
-          expect(backend.openedIds, [conversation]);
+          expect(backend.openedIds, [savedConversation]);
         } finally {
           if (!verifying.isCompleted) verifying.complete();
           await controller.closePreservingData();
         }
       },
     );
+
+    test(
+      'several memberships wait for a selection before opening chat',
+      () async {
+        backend.memberships = [
+          ChatOrganization(
+            id: '99999999-9999-4999-8999-999999999999',
+            name: '다른 합성 조직',
+          ),
+          organization,
+        ];
+        createController().start();
+        try {
+          expect(
+            await controller.signIn('fixture@example.test', 'fixture-pass'),
+            isNull,
+          );
+          expect(controller.hasVerifiedIdentity, isTrue);
+          expect(controller.entryProgress, isNull);
+          expect(controller.organizations, backend.memberships);
+          expect(backend.openedIds, isEmpty);
+          await controller.selectOrganization(organization);
+          expect(controller.resources?.usable, isTrue);
+          expect(backend.openedIds, [conversation]);
+        } finally {
+          await controller.closePreservingData();
+        }
+      },
+    );
+
+    testWidgets(
+      'an invalid stored session returns to sign-in with an explanation',
+      (tester) async {
+        backend
+          ..identityValue = identity
+          ..verificationFailure = const AuthenticatedChatFailure(
+            'auth_required',
+          );
+        await tester.pumpWidget(
+          AuthenticatedChatApp(controller: createController()),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('저장된 로그인 세션이 끝났습니다. 다시 로그인해 주세요.'), findsOneWidget);
+        expect(find.text('세션 다시 확인'), findsNothing);
+        expect(backend.signInCalls, 0);
+        expect(backend.openedIds, isEmpty);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+
+    testWidgets('a failed restore offers retry without sending credentials', (
+      tester,
+    ) async {
+      backend
+        ..identityValue = identity
+        ..verificationFailure = TimeoutException(
+          'synthetic connection failure',
+        );
+      final retry = find.text('세션 다시 확인');
+      await tester.pumpWidget(
+        AuthenticatedChatApp(controller: createController()),
+      );
+      await tester.pumpAndSettle();
+      expect(retry, findsOneWidget);
+      expect(backend.signedInVerifications, 1);
+      final verifying = Completer<void>();
+      backend.verifying = verifying;
+      try {
+        await tester.ensureVisible(retry);
+        await tester.tap(retry);
+        await tester.pump();
+        expect(find.text('로그인 세션 복원 중'), findsOneWidget);
+        expect(find.textContaining('세션을 확인하지 못했습니다'), findsNothing);
+        verifying.complete();
+        await tester.pumpAndSettle();
+        expect(retry, findsOneWidget);
+        expect(backend.signedInVerifications, 2);
+        expect(backend.signInCalls, 0);
+      } finally {
+        if (!verifying.isCompleted) verifying.complete();
+        await tester.pump();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
+    });
   });
 
   group('real disk, auth lifecycle, existing outbox executor', () {
@@ -1095,7 +1293,7 @@ void main() {
           await Future<void>.delayed(Duration.zero);
         }
         backend.identityValue = null;
-        backend.events.add(null);
+        backend.events.add(ChatAuthChange.sessionNotification);
         backend.opening!.complete();
         await refreshing;
         await controller.refresh();

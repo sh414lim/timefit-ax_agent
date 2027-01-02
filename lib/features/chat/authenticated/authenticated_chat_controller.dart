@@ -13,7 +13,14 @@ import 'authenticated_chat_store.dart';
 typedef AuthenticatedChatApiFactory =
     ProductionChatApi Function(ChatAuthIdentity identity);
 
-enum AccountEntryProgress { signingIn, preparingWorkspace, restoringSession }
+enum AccountEntryProgress {
+  signingIn,
+  preparingWorkspace,
+  restoringSession,
+  enteringWorkspace,
+}
+
+enum SavedSessionIssue { needsSignIn, unavailable }
 
 /// Auth events fence synchronously; cleanup and admission are serialized.
 /// A normal app close preserves data. Explicit logout drains and purges it.
@@ -30,7 +37,7 @@ final class AuthenticatedChatController extends ChangeNotifier
   final AuthenticatedChatApiFactory apiFactory;
   final SharedPreferences? modelConsentPreferences;
   final _local = LocalChatSessionCoordinator();
-  StreamSubscription<void>? _authChanges;
+  StreamSubscription<ChatAuthChange>? _authChanges;
   Future<void> _serial = Future<void>.value();
   ChatAuthIdentity? identity;
   List<ChatOrganization> organizations = const [];
@@ -47,9 +54,11 @@ final class AuthenticatedChatController extends ChangeNotifier
   String? _observedBinding;
   int _bindingRevision = 0;
   AccountEntryProgress? _entryProgress;
+  SavedSessionIssue? _savedSessionIssue;
   ChatOrganization? _modelConsentOrganization;
 
   AccountEntryProgress? get entryProgress => _entryProgress;
+  SavedSessionIssue? get savedSessionIssue => _savedSessionIssue;
 
   bool get hasVerifiedIdentity =>
       identity != null && backend.currentBinding == identity?.binding;
@@ -69,12 +78,13 @@ final class AuthenticatedChatController extends ChangeNotifier
   void start() {
     _observedBinding = backend.currentBinding;
     _authChanges = backend.changes.listen(
-      (_) {
-        _observeBinding();
-        if (_entryProgress == null) unawaited(refresh());
-      },
+      _onAuthChanged,
       onError: (Object _, StackTrace __) {
-        _fence();
+        final changed = _observeBinding();
+        // Entry awaits its own credential and verification calls. A background
+        // refresh error is not their result. Binding changes still fence above.
+        if (_entryProgress != null) return;
+        if (!changed) _fence();
         errorCode = 'auth_refresh_failed';
         _notify();
       },
@@ -82,18 +92,39 @@ final class AuthenticatedChatController extends ChangeNotifier
     if (_observedBinding == null) {
       unawaited(refresh());
     } else {
-      unawaited(_enter(AccountEntryProgress.restoringSession, _refreshEntry));
+      unawaited(restoreSession());
     }
   }
 
-  void _observeBinding() {
+  void _onAuthChanged(ChatAuthChange change) {
+    final changed = _observeBinding();
+    if (_entryProgress != null || _signingOut) return;
+    if (change == ChatAuthChange.sessionExpired && _observedBinding == null) {
+      _savedSessionIssue = SavedSessionIssue.needsSignIn;
+      _notify();
+    }
+    if (!changed && change != ChatAuthChange.revalidate) return;
+    if (_observedBinding != null && !hasVerifiedIdentity) {
+      unawaited(restoreSession());
+    } else {
+      unawaited(refresh());
+    }
+  }
+
+  bool _observeBinding() {
     final binding = backend.currentBinding;
-    if (binding == _observedBinding) return;
+    if (binding == _observedBinding) return false;
     _observedBinding = binding;
     _bindingRevision++;
     accountSetup = null;
     _modelConsentOrganization = null;
     _fence();
+    if (_entryProgress == AccountEntryProgress.enteringWorkspace) {
+      // Consent belongs to the previous binding. Verify the replacement
+      // separately without applying that consent to a different session.
+      unawaited(refresh());
+    }
+    return true;
   }
 
   void _notify() {
@@ -106,9 +137,9 @@ final class AuthenticatedChatController extends ChangeNotifier
     _notify();
   }
 
-  Future<void> _enqueue(Future<void> Function() action) {
+  Future<String?> _enqueue(Future<void> Function() action) {
     final next = _serial.then((_) async {
-      if (_closed) return;
+      if (_closed) return null;
       busy = true;
       errorCode = null;
       _notify();
@@ -150,6 +181,7 @@ final class AuthenticatedChatController extends ChangeNotifier
                       'registration_input_invalid',
                       'registration_failed',
                       'invitation_failed',
+                      'chat_authority_invalid',
                     }.contains(code) =>
                   code,
                 _ => 'chat_setup_failed',
@@ -158,31 +190,63 @@ final class AuthenticatedChatController extends ChangeNotifier
         busy = false;
         _notify();
       }
+      return errorCode;
     });
     _serial = next;
     return next;
   }
 
-  Future<void> signIn(String email, String password) =>
-      _enter(AccountEntryProgress.signingIn, () async {
-        await backend.signIn(email, password);
-        _entryProgress = AccountEntryProgress.preparingWorkspace;
-        _notify();
+  Future<String?> signIn(String email, String password) async {
+    var verified = false;
+    final result = await _enter(AccountEntryProgress.signingIn, () async {
+      await backend.signIn(email, password);
+      _entryProgress = AccountEntryProgress.preparingWorkspace;
+      _notify();
+      try {
         await _refreshEntry();
+      } finally {
+        verified = hasVerifiedIdentity;
+      }
+      if (!verified) {
+        throw const AuthenticatedChatFailure('sign_in_failed');
+      }
+    });
+    // Subsequent workspace or onboarding state belongs to the access screen.
+    return verified ? null : result;
+  }
+
+  Future<void> restoreSession() =>
+      _enter(AccountEntryProgress.restoringSession, () async {
+        try {
+          await _refreshEntry();
+        } on Object catch (error) {
+          if (!hasVerifiedIdentity) {
+            _savedSessionIssue =
+                backend.currentBinding == null ||
+                    error is AuthenticatedChatFailure &&
+                        error.code == 'auth_required'
+                ? SavedSessionIssue.needsSignIn
+                : SavedSessionIssue.unavailable;
+          }
+          rethrow;
+        }
         if (!hasVerifiedIdentity) {
-          throw const AuthenticatedChatFailure('sign_in_failed');
+          _savedSessionIssue = backend.currentBinding == null
+              ? SavedSessionIssue.needsSignIn
+              : SavedSessionIssue.unavailable;
         }
       });
 
-  Future<void> _enter(
+  Future<String?> _enter(
     AccountEntryProgress progress,
     Future<void> Function() action,
   ) async {
-    if (_closed || _entryProgress != null) return;
+    if (_closed || _entryProgress != null) return null;
+    _savedSessionIssue = null;
     _entryProgress = progress;
     _notify();
     try {
-      await _enqueue(action);
+      return await _enqueue(action);
     } finally {
       _entryProgress = null;
       _notify();
@@ -199,11 +263,13 @@ final class AuthenticatedChatController extends ChangeNotifier
       try {
         await _refresh();
       } on AuthenticatedChatFailure catch (error) {
-        if (error.code != 'auth_session_changed' ||
-            revision == _bindingRevision) {
-          rethrow;
-        }
+        _observeBinding();
+        final obsoleteCheck =
+            error.code == 'auth_session_changed' ||
+            (error.code == 'auth_required' && _observedBinding != null);
+        if (!obsoleteCheck || revision == _bindingRevision) rethrow;
       }
+      _observeBinding();
     } while (!_closed && !_signingOut && revision != _bindingRevision);
   }
 
@@ -300,22 +366,25 @@ final class AuthenticatedChatController extends ChangeNotifier
     await _open(current, value);
   });
 
-  Future<void> allowModelSharing() => _enqueue(() async {
-    final current = identity;
-    final selected = _modelConsentOrganization;
-    final preferences = modelConsentPreferences;
-    final epoch = _epoch;
-    if (current == null ||
-        selected == null ||
-        preferences == null ||
-        !_current(current, epoch)) {
-      return;
-    }
-    if (!await preferences.setBool(_modelConsentKey(current), true)) {
-      throw const AuthenticatedChatFailure('model_consent_save_failed');
-    }
-    if (_current(current, epoch)) await _open(current, selected);
-  });
+  Future<void> allowModelSharing() async {
+    if (!hasVerifiedIdentity || _modelConsentOrganization == null) return;
+    await _enter(AccountEntryProgress.enteringWorkspace, () async {
+      final current = identity;
+      final selected = _modelConsentOrganization;
+      final preferences = modelConsentPreferences;
+      final epoch = _epoch;
+      if (current == null ||
+          selected == null ||
+          preferences == null ||
+          !_current(current, epoch)) {
+        return;
+      }
+      if (!await preferences.setBool(_modelConsentKey(current), true)) {
+        throw const AuthenticatedChatFailure('model_consent_save_failed');
+      }
+      if (_current(current, epoch)) await _open(current, selected);
+    });
+  }
 
   Future<void> _open(
     ChatAuthIdentity current,

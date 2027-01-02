@@ -297,9 +297,11 @@ final class VerifiedChatGrant {
   final String fence;
 }
 
+enum ChatAuthChange { sessionNotification, revalidate, sessionExpired }
+
 abstract interface class AuthenticatedChatBackend {
   String? get currentBinding;
-  Stream<void> get changes;
+  Stream<ChatAuthChange> get changes;
   Future<ChatAuthIdentity?> verifyIdentity();
   Future<void> signIn(String email, String password);
   Future<void> register(ChatRegistration registration);
@@ -347,7 +349,18 @@ final class SupabaseAuthenticatedChatBackend
   @override
   String? get currentBinding => _bindingIdentity()?.binding;
   @override
-  Stream<void> get changes => client.auth.onAuthStateChange.map((_) {});
+  Stream<ChatAuthChange> get changes => client.auth.onAuthStateChange.map(
+    (state) => switch (state.event) {
+      AuthChangeEvent.signedOut
+          when state.signOutReason == SignOutReason.sessionExpired ||
+              state.signOutReason == SignOutReason.sessionMissing =>
+        ChatAuthChange.sessionExpired,
+      AuthChangeEvent.initialSession ||
+      AuthChangeEvent.signedIn ||
+      AuthChangeEvent.signedOut => ChatAuthChange.sessionNotification,
+      _ => ChatAuthChange.revalidate,
+    },
+  );
 
   @override
   Future<ChatAuthIdentity?> verifyIdentity() async {
@@ -356,7 +369,12 @@ final class SupabaseAuthenticatedChatBackend
     } on AuthException catch (error) {
       if (error.statusCode == '401' ||
           error.statusCode == '403' ||
-          error is AuthSessionMissingException) {
+          error is AuthSessionMissingException ||
+          const {
+            'session_expired',
+            'session_not_found',
+            'session_missing',
+          }.contains(error.code)) {
         throw const AuthenticatedChatFailure('auth_required');
       }
       rethrow;

@@ -77,6 +77,8 @@ class AuthenticatedAccountAccess extends StatelessWidget {
                     if (busy) const LinearProgressIndicator(),
                     if (controller.errorCode == 'invitation_failed')
                       const _AccessMessage('초대를 수락하지 못했습니다. 초대 상태를 다시 확인해 주세요.')
+                    else if (controller.errorCode == 'chat_authority_invalid')
+                      const _AccessMessage('이 사업장의 AX 채팅 권한을 확인해 주세요.')
                     else if (controller.errorCode != null && !missingMembership)
                       const _AccessMessage('연결을 확인하지 못했습니다. 다시 확인해 주세요.'),
                     if (needsModelConsent) ...[

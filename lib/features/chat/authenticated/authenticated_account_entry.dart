@@ -17,7 +17,8 @@ class AuthenticatedAccountLoading extends StatelessWidget {
   Widget build(BuildContext context) {
     final label = switch (progress) {
       AccountEntryProgress.signingIn => '로그인 중',
-      AccountEntryProgress.preparingWorkspace => '워크스페이스 준비 중',
+      AccountEntryProgress.preparingWorkspace ||
+      AccountEntryProgress.enteringWorkspace => '워크스페이스 준비 중',
       AccountEntryProgress.restoringSession => '로그인 세션 복원 중',
     };
     return AxHologramPageFrame(
@@ -144,12 +145,11 @@ class _AuthenticatedAccountEntryState extends State<AuthenticatedAccountEntry> {
           return;
         }
       } else {
-        await controller.signIn(_email.text, _password.text);
-        if (!mounted ||
-            controller.hasVerifiedIdentity ||
-            controller.errorCode == null) {
-          return;
+        final result = await controller.signIn(_email.text, _password.text);
+        if (mounted && !controller.hasVerifiedIdentity && result != null) {
+          setState(() => _error = _message(result));
         }
+        return;
       }
       setState(() => _error = _message(controller.errorCode));
     } finally {
@@ -195,6 +195,18 @@ class _AuthenticatedAccountEntryState extends State<AuthenticatedAccountEntry> {
       builder: (context) {
         final style = AxHologramStyle.of(context);
         final title = _registering ? '회원가입' : '로그인';
+        final savedSessionIssue = _registering
+            ? null
+            : widget.controller.savedSessionIssue;
+        final error =
+            _error ??
+            switch (savedSessionIssue) {
+              SavedSessionIssue.needsSignIn =>
+                '저장된 로그인 세션이 끝났습니다. 다시 로그인해 주세요.',
+              SavedSessionIssue.unavailable =>
+                '저장된 로그인 세션을 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.',
+              null => null,
+            };
         final subtitle = _registering
             ? '가입 후 사업장을 설정하거나 초대를 수락할 수 있어요.'
             : '기존 TimeFit 계정으로 계속하세요.';
@@ -308,7 +320,7 @@ class _AuthenticatedAccountEntryState extends State<AuthenticatedAccountEntry> {
                                     return null;
                                   },
                                 ),
-                                if (_error case final error?)
+                                if (error != null)
                                   Semantics(
                                     liveRegion: true,
                                     child: Text(
@@ -329,6 +341,13 @@ class _AuthenticatedAccountEntryState extends State<AuthenticatedAccountEntry> {
                             ),
                           ),
                         ),
+                        if (savedSessionIssue == SavedSessionIssue.unavailable)
+                          OutlinedButton(
+                            onPressed: _busy
+                                ? null
+                                : widget.controller.restoreSession,
+                            child: const Text('세션 다시 확인'),
+                          ),
                         TextButton(
                           onPressed: _busy ? null : _switchMode,
                           child: Text(

@@ -203,13 +203,15 @@ class _AuthenticatedChatAppState extends State<AuthenticatedChatApp>
           );
         }
         final entry = controller.entryProgress;
-        if (entry == AccountEntryProgress.restoringSession) {
-          return const AuthenticatedAccountLoading(
-            progress: AccountEntryProgress.restoringSession,
-          );
-        }
         if (entry != null) {
-          return AuthenticatedAccountEntry(controller: controller);
+          return switch (entry) {
+            AccountEntryProgress.restoringSession ||
+            AccountEntryProgress.enteringWorkspace =>
+              AuthenticatedAccountLoading(progress: entry),
+            AccountEntryProgress.signingIn ||
+            AccountEntryProgress.preparingWorkspace =>
+              AuthenticatedAccountEntry(controller: controller),
+          };
         }
         if (resources != null && resources.usable) {
           return AxHologramPageFrame(
