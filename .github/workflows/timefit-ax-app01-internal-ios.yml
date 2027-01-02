@@ -48,7 +48,7 @@ jobs:
       - name: Compile the TimeFit internal test archive
         shell: bash
         env:
-          CI_CLIENT_DEFINES: ${{ secrets.CODEX_TFAX_APP01_CLIENT_DEFINES_20270102 }}
+          CI_CLIENT_DEFINES: ${{ secrets.CODEX_TFAX_APP01_FINAL_CLIENT_DEFINES_20270102 }}
         run: |
           umask 077
           defines="$RUNNER_TEMP/timefit-client-defines.json"
@@ -83,7 +83,7 @@ jobs:
       - name: Verify and encrypt the archive for the developer Mac
         shell: bash
         env:
-          CI_ARCHIVE_RECIPIENT: ${{ secrets.CODEX_TFAX_APP01_ARCHIVE_RECIPIENT_20270102 }}
+          CI_ARCHIVE_RECIPIENT: ${{ secrets.CODEX_TFAX_APP01_FINAL_ARCHIVE_RECIPIENT_20270102 }}
         run: |
           umask 077
           test -n "$CI_ARCHIVE_RECIPIENT"
