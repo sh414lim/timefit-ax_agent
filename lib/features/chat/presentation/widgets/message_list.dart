@@ -76,7 +76,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _controller.addListener(_handleScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _jumpToLatest();
+      _openAtLatest();
       _maybeRequestHistory();
     });
   }
@@ -188,6 +188,21 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
         _restoreAnchor(anchor);
       }
     });
+  }
+
+  void _openAtLatest([double? previousTarget]) {
+    if (!mounted || !_controller.hasClients || _isScrolling) return;
+    final position = _controller.position;
+    // A lazy timeline can grow beyond its first estimated bottom once taller
+    // messages are laid out. Follow that estimate only during room entry.
+    if (previousTarget != null &&
+        (position.pixels - previousTarget).abs() > .5) {
+      return;
+    }
+    final target = position.maxScrollExtent;
+    if (!target.isFinite || target <= position.pixels + .5) return;
+    _jumpToLatest();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openAtLatest(target));
   }
 
   void _jumpToLatest() {

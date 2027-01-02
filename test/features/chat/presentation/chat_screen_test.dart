@@ -378,6 +378,47 @@ void main() {
     expect(find.text('새 메시지'), findsOneWidget);
   });
 
+  testWidgets('opening a long room reaches the actual last reply', (
+    tester,
+  ) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final room = ChatScreen(
+      title: '긴 대화',
+      hologram: true,
+      scrollController: scroll,
+      messages: Stream.value([
+        for (var sequence = 1; sequence < 50; sequence++)
+          _message(
+            sequence,
+            body: sequence < 9
+                ? '짧은 메시지 $sequence'
+                : List.filled(
+                    4 + sequence % 6,
+                    '처리 내역과 확인할 내용을 안내합니다.',
+                  ).join('\n'),
+          ),
+        ChatMessage(
+          clientMessageId: 'last-reply',
+          sequence: 50,
+          body: '마지막 답변',
+          displayedAt: _baseTime.add(const Duration(minutes: 50)),
+          isMine: false,
+          deliveryState: MessageDeliveryState.sent,
+        ),
+      ]),
+    );
+    await tester.pumpWidget(MaterialApp(home: room));
+    await tester.pumpAndSettle();
+    expect(find.text('마지막 답변').hitTestable(), findsOneWidget);
+    expect(scroll.position.extentAfter, closeTo(0, 1));
+
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(find.text('짧은 메시지 1').hitTestable(), findsOneWidget);
+    expect(scroll.offset, 0);
+  });
+
   testWidgets('new message auto-scrolls only from the latest region', (
     WidgetTester tester,
   ) async {
