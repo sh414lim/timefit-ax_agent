@@ -396,7 +396,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   !connection.rpcAvailable &&
                   (connection.phase == ChatConnectionPhase.disconnected ||
                       connection.phase == ChatConnectionPhase.polling),
-              activeDispatchId: widget.activeDispatch?.value,
+              activeDispatchId: connection?.rpcAvailable == false
+                  ? null
+                  : widget.activeDispatch?.value,
               onCheckRequestStatus: widget.onCheckRequestStatus,
               onLookupRequestStatus: widget.onLookupRequestStatus,
               onOpenGrounding: _connectionController?.state.showBanner == true

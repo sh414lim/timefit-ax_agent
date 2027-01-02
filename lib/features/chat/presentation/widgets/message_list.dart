@@ -305,8 +305,6 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
               final matching = progress?.requestId == message.clientMessageId
                   ? progress
                   : null;
-              final received =
-                  message.deliveryState == MessageDeliveryState.sent;
               // Production assigns the assistant the sequence after its user
               // message. Grounding results can also carry the exact request ID.
               final responseArrived =
@@ -314,13 +312,21 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
                   (message.sequence != null &&
                       replySequences.contains(message.sequence! + 1));
               final isDispatching =
+                  message.isMine &&
                   widget.activeDispatchId == message.clientMessageId &&
-                  !received;
+                  message.deliveryState != MessageDeliveryState.sent &&
+                  message.deliveryState != MessageDeliveryState.failed &&
+                  matching?.hasReceipt != true;
               final AxRequestStage? stage = !hologram || !message.isMine
                   ? null
                   : responseArrived
                   ? AxRequestStage.completed
                   : _stage(message, matching, isDispatching);
+              final showSendingReply =
+                  hologram &&
+                  isDispatching &&
+                  stage == null &&
+                  message.requestStatus != ChatRequestStatus.inputRejected;
               final canRetry =
                   widget.onRetry != null &&
                   (message.requestStatus == ChatRequestStatus.deliveryFailed ||
@@ -386,22 +392,30 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
                         axBranding: widget.axBranding,
                         hologram: hologram,
                         requestStage: stage,
-                        isDispatching: isDispatching,
+                        showDispatchInReply: showSendingReply,
                         isOffline: widget.isOffline,
                       ),
-                    if (stage != null && stage != AxRequestStage.completed) ...[
+                    if (showSendingReply ||
+                        (stage != null &&
+                            stage != AxRequestStage.completed)) ...[
                       const SizedBox(height: 17),
-                      AxReplyProgress(
+                      KeyedSubtree(
                         key: ValueKey((
                           'request-reply',
                           message.clientMessageId,
                         )),
-                        stage: stage,
-                        onCheckStatus: check,
-                        partialReply: matching?.partialReply,
-                        onRetry: canRetry
-                            ? () => widget.onRetry!(message.clientMessageId)
-                            : null,
+                        child: showSendingReply
+                            ? const AxSendingReply()
+                            : AxReplyProgress(
+                                stage: stage!,
+                                onCheckStatus: check,
+                                partialReply: matching?.partialReply,
+                                onRetry: canRetry
+                                    ? () => widget.onRetry!(
+                                        message.clientMessageId,
+                                      )
+                                    : null,
+                              ),
                       ),
                     ],
                   ],

@@ -40,14 +40,35 @@ class AxReplyLayout extends StatelessWidget {
   }
 }
 
-class AxPreparingReply extends StatefulWidget {
+class AxSendingReply extends StatelessWidget {
+  const AxSendingReply({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      const _AxReplyActivity(label: '보내는 중', announcement: '메시지를 보내는 중입니다');
+}
+
+class AxPreparingReply extends StatelessWidget {
   const AxPreparingReply({super.key});
 
   @override
-  State<AxPreparingReply> createState() => _AxPreparingReplyState();
+  Widget build(BuildContext context) => const _AxReplyActivity(
+    label: '답변을 준비하고 있어요',
+    announcement: 'AX가 답변을 준비 중입니다',
+  );
 }
 
-class _AxPreparingReplyState extends State<AxPreparingReply>
+class _AxReplyActivity extends StatefulWidget {
+  const _AxReplyActivity({required this.label, required this.announcement});
+
+  final String label;
+  final String announcement;
+
+  @override
+  State<_AxReplyActivity> createState() => _AxReplyActivityState();
+}
+
+class _AxReplyActivityState extends State<_AxReplyActivity>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final _cycle = AnimationController(
     vsync: this,
@@ -98,7 +119,7 @@ class _AxPreparingReplyState extends State<AxPreparingReply>
       child: Semantics(
         container: true,
         liveRegion: true,
-        label: 'AX가 답변을 준비 중입니다',
+        label: widget.announcement,
         child: ExcludeSemantics(
           child: DecoratedBox(
             decoration: BoxDecoration(
@@ -116,7 +137,7 @@ class _AxPreparingReplyState extends State<AxPreparingReply>
                 spacing: 9,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text('답변을 준비하고 있어요', style: style.type(13, 18)),
+                  Text(widget.label, style: style.type(13, 18)),
                   if (_animate)
                     AnimatedBuilder(
                       animation: _cycle,
