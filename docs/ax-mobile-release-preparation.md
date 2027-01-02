@@ -20,6 +20,23 @@ bash scripts/run_ax_design_simulator.sh
 - iOS 스테이징 시뮬레이터는 `TimeFit AX Design Comparison`에서 실행한다. `--no-codesign`으로 만든 기기용 `.app`은 컴파일 검증에 사용한다.
 - 로그인과 AX 서버 연결을 확인하려면 격리된 Auth와 AX HTTPS 주소를 입력한 [인증 검수용 설정](authenticated-external-chat-acceptance.md)으로 `dev --debug` 앱을 실행한다. 앱 설정에는 클라이언트용 publishable key만 넣고, DSN과 서버 모델 키는 서버에서 관리한다.
 
+## 맥미니 공개 연결 검수
+
+스토어 배포용 앱은 일반 Wi-Fi와 셀룰러에서 같은 공개 HTTPS 호스트의 `POST /v1/ws-tickets`와 `/v1/chat/ws`에 접속해야 한다. 고정 호스트명을 사용하면 맥미니의 네트워크 주소와 터널을 교체해도 앱의 접속 주소를 유지할 수 있다. 승인된 QA 호스트를 별도로 만들고, 공인 TLS와 WebSocket을 제공하는 터널을 해당 맥미니의 검수 컨테이너에 연결한다. Cloudflare Tunnel을 쓸 경우 공개 경로는 상태 조회, 티켓 발급, 채팅 WebSocket으로 제한하고, 맥미니의 컨테이너 연결에도 서버 인증서 검증을 적용한다. [Cloudflare Tunnel의 WebSocket 지원](https://developers.cloudflare.com/cloudflare-one/faq/cloudflare-tunnels-faq/)
+
+맥미니 담당자가 확인한 공개 주소, 리비전, 릴리스 ID로 빌드 전 접속을 검증한다. 아래 변수는 검증할 후보의 실제 값으로 설정한다.
+
+```sh
+python3 -B scripts/verify_ax_public_release.py \
+  --origin "$AX_PUBLIC_QA_ORIGIN" \
+  --revision "$AX_MACMINI_REVISION" \
+  --release "$AX_MACMINI_RELEASE_ID"
+```
+
+도구는 공개 DNS, 기본 TLS 신뢰, 버전 일치, 준비 상태 3회, 미인증 티켓 `401`과 티켓 없는 WSS `403`을 확인한다. 동일한 명령에 `--defines /path/to/public-staging.json --build-staging`을 추가하면 검증된 주소로 Android 스테이징 AAB와 서명 전 iOS 스테이징 앱을 만든다. JSON에는 같은 AX 공개 주소, 승인된 QA TimeFit 웹 주소, AX가 검증하는 Supabase 주소와 공개 키를 넣는다. 공개 검수는 전체 기능 모드의 인증 채팅과 기본 TLS 신뢰를 사용한다.
+
+마지막으로 Tailscale을 사용하지 않는 외부 회선에서 iOS·Android 내부 테스트용 서명 후보를 설치한다. 실제 검수 계정으로 티켓 `200`, WSS `101`, GPT 답변, 재접속 후 원래 대화 복원, 근무표 카드 재오픈을 확인한다. 네트워크 사전 검증과 스토어용 앱 ID·서명 승인, 운영 전환 승인에는 각각 별도 증빙을 남긴다.
+
 ## 운영 제출 전 남은 작업
 
 1. **스토어 대상과 서명 확정.** 기존 DevGym 레코드 재사용 계획에 따라 [REL-001 접근 확인](rel-001/production-access-matrix.md)과 [릴리스 승인 절차](145-timefit-native-app-repository-migration-plan-2026-10-16.md)를 완료한다. 실제 앱 ID와 서명 연속성, 스토어의 다음 버전·빌드 번호를 확정한 뒤 운영 앱 구성을 추가한다. iOS 제출 빌드는 Xcode 26과 iOS 26 SDK 이상을 사용한다. [Apple SDK 요구사항](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a/)

@@ -32,6 +32,7 @@ bash scripts/ci/verify_locked_dependencies.sh
 
 if [[ "$phase" == "quality-android" ]]; then
   bash scripts/ci/check_generated_diff.sh
+  python3 -B scripts/ci/verify_ax_public_release_test.py
 
   format_targets=(lib test)
   if [[ -d integration_test ]]; then
