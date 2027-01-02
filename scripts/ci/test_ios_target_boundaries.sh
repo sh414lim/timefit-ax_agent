@@ -33,6 +33,8 @@ run_case() {
   local configuration="$6"
   local platform="$7"
   local sdk="$8"
+  local bundle_identifier="${9:-}"
+  local dart_defines="${10:-}"
   local status=0
 
   case "$actual_target" in
@@ -70,14 +72,15 @@ run_case() {
         "$project" "$project" >"$actual_target"
       ;;
   esac
-  printf 'FLUTTER_TARGET=%s\n' \
-    "$actual_target" >"$ios_project/Flutter/Generated.xcconfig"
+  printf 'FLUTTER_TARGET=%s\nDART_DEFINES=%s\n' \
+    "$actual_target" "$dart_defines" >"$ios_project/Flutter/Generated.xcconfig"
   PROJECT_DIR="$ios_project" \
     TIMEFIT_ENVIRONMENT="$environment" \
     TIMEFIT_EXPECTED_FLUTTER_TARGET="$expected_target" \
     CONFIGURATION="$configuration" \
     PLATFORM_NAME="$platform" \
     SDK_NAME="$sdk" \
+    PRODUCT_BUNDLE_IDENTIFIER="$bundle_identifier" \
     "$guard" >"$output" 2>&1 || status=$?
 
   if [[ "$expected" == pass && "$status" -ne 0 ]]; then
@@ -91,7 +94,7 @@ run_case() {
     exit 1
   fi
   if [[ "$expected" == reject ]] &&
-      ! grep -Fq 'does not allow the requested Flutter target' "$output"; then
+      ! grep -Eq 'does not allow the requested Flutter target|Invalid iOS production client settings' "$output"; then
     cat "$output" >&2
     printf 'iOS boundary rejection lacked fail-closed diagnostic: %s\n' \
       "$description" >&2
@@ -111,6 +114,57 @@ run_case pass 'normal staging entrypoint' \
 run_case pass 'normal staging absolute entrypoint from flutter run' \
   staging lib/main_staging.dart "$project/lib/main_staging.dart" Debug-staging \
   iphonesimulator iphonesimulator18.1
+production_bundle=com.leofitTech.devmanager.admin.devManager.v1
+production_defines() {
+  python3 - "$1" <<'PY'
+import base64
+import sys
+
+values = (
+    "TIMEFIT_AX_AUTHENTICATED_CHAT=true",
+    "TIMEFIT_SUPABASE_URL=https://xzcvgxnhospcedeebnsf.supabase.co",
+    "TIMEFIT_SUPABASE_PUBLISHABLE_KEY=sb_publishable_synthetic_public_fixture",
+    f"TIMEFIT_AX_CHAT_ORIGIN={sys.argv[1]}",
+)
+print(",".join(base64.b64encode(value.encode()).decode() for value in values))
+PY
+}
+approved_defines="$(production_defines https://ax.release.example.test)"
+run_case pass 'production archive for the existing TimeFit app' \
+  production lib/main_production.dart "$project/lib/main_production.dart" \
+  Release-production iphoneos iphoneos26.2 "$production_bundle" "$approved_defines"
+run_case pass 'production archive for the Mac mini public port' \
+  production lib/main_production.dart lib/main_production.dart \
+  Release-production iphoneos iphoneos26.2 "$production_bundle" \
+  "$(production_defines https://macmini.tailc4937a.ts.net:8443)"
+run_case reject 'production archive pointed at the Mac mini private port' \
+  production lib/main_production.dart lib/main_production.dart \
+  Release-production iphoneos iphoneos26.2 "$production_bundle" \
+  "$(production_defines https://macmini.tailc4937a.ts.net)"
+run_case reject 'production archive without authenticated client settings' \
+  production lib/main_production.dart lib/main_production.dart \
+  Release-production iphoneos iphoneos26.2 "$production_bundle"
+run_case reject 'production archive pointed at the public QA server' \
+  production lib/main_production.dart lib/main_production.dart \
+  Release-production iphoneos iphoneos26.2 "$production_bundle" \
+  "$(production_defines https://timefit-ax-qa.tailc4937a.ts.net)"
+run_case reject 'production archive pointed at a private hostname' \
+  production lib/main_production.dart lib/main_production.dart \
+  Release-production iphoneos iphoneos26.2 "$production_bundle" \
+  "$(production_defines https://timefit-ax.internal)"
+run_case reject 'production archive with an unrelated bundle identifier' \
+  production lib/main_production.dart lib/main_production.dart \
+  Release-production iphoneos iphoneos26.2 dev.timefit.bootstrap.timefitNative.staging \
+  "$approved_defines"
+run_case reject 'production entrypoint on a simulator' \
+  production lib/main_production.dart lib/main_production.dart \
+  Release-production iphonesimulator iphonesimulator26.2 "$production_bundle" "$approved_defines"
+run_case reject 'production entrypoint in the staging scheme' \
+  staging lib/main_production.dart lib/main_production.dart \
+  Release-staging iphoneos iphoneos26.2 "$production_bundle" "$approved_defines"
+run_case reject 'staging entrypoint in the production scheme' \
+  production lib/main_production.dart lib/main_staging.dart \
+  Release-production iphoneos iphoneos26.2 "$production_bundle" "$approved_defines"
 run_case reject 'absolute entrypoint outside repository' \
   dev lib/main.dart "$sandbox/outside/lib/main.dart" Debug-dev \
   iphonesimulator iphonesimulator18.1

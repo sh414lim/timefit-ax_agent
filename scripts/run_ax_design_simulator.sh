@@ -1,13 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
-
 simulator_name='TimeFit AX Design Comparison'
 runtime='com.apple.CoreSimulator.SimRuntime.iOS-18-1'
 device_type='com.apple.CoreSimulator.SimDeviceType.iPhone-14'
 app_path='build/ios/iphonesimulator/Runner.app'
 bundle_id='dev.timefit.bootstrap.timefitNative.staging'
+flavor='staging'
+target='lib/main_staging.dart'
+
+if (( $# > 0 )); then
+  if (( $# != 2 )) || [[ "$1" != '--authenticated' ]] || [[ ! -f "$2" ]]; then
+    printf '사용법: %s [--authenticated <연결 설정 JSON>]\n' "$0" >&2
+    exit 1
+  fi
+  bundle_id='dev.timefit.bootstrap.timefitNative.dev'
+  flavor='dev'
+  target='lib/main.dart'
+  defines_file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+  set -- "--dart-define-from-file=$defines_file"
+fi
+
+cd "$(dirname "$0")/.."
 
 device_id="$(xcrun simctl list devices available --json | python3 -c '
 import json
@@ -29,10 +43,10 @@ fi
 export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 fvm flutter pub get --enforce-lockfile
 fvm flutter build ios --debug --simulator --no-codesign --no-pub \
-  --flavor staging --target lib/main_staging.dart
+  --flavor "$flavor" --target "$target" "$@"
 
 if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_path/Info.plist")" != "$bundle_id" ]]; then
-  printf '스테이징 앱 번들을 확인하지 못했습니다.\n' >&2
+  printf '지정한 검수 앱 번들을 확인하지 못했습니다.\n' >&2
   exit 1
 fi
 

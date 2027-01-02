@@ -74,7 +74,7 @@ void main() {
     await _pumpUntil(tester, () => disposed);
   });
 
-  test('production bootstrap fails closed', () {
+  test('production bootstrap rejects debug builds', () {
     expect(
       () => runTimeFitBootstrap(AppEnvironment.production),
       throwsA(

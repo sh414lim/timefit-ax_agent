@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/database/app_database.dart';
@@ -110,6 +111,8 @@ final class AuthenticatedChatResources {
   late final MessageRepositoryImpl repository;
   late final ComposerController composer;
   late final ChatConnectionController connection;
+  final _activeDispatch = ValueNotifier<String?>(null);
+  ValueListenable<String?> get activeDispatch => _activeDispatch;
   late OutboxWorker _worker;
   Timer? _timer;
   Future<void>? _activeWake;
@@ -152,6 +155,7 @@ final class AuthenticatedChatResources {
         scope: grant.scope,
         isCurrentSession: () => usable,
         clock: _clock,
+        onDispatch: (requestId) => _activeDispatch.value = requestId,
       ),
       (result) {
         if (!usable || !_foreground) return;
@@ -283,6 +287,7 @@ final class AuthenticatedChatResources {
     await _activeWake;
     composer.dispose();
     connection.dispose();
+    _activeDispatch.dispose();
     await database.close();
   }
 }

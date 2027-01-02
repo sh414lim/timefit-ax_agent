@@ -10,15 +10,22 @@ import '../features/chat/authenticated/authenticated_chat_app.dart';
 import 'app_environment.dart';
 
 void runTimeFitBootstrap(AppEnvironment environment) {
-  if (!environment.isRunnable) {
+  const authenticatedChat = bool.fromEnvironment(
+    'TIMEFIT_AX_AUTHENTICATED_CHAT',
+  );
+  if (!environment.isRunnable ||
+      (environment == AppEnvironment.production &&
+          (!kReleaseMode ||
+              defaultTargetPlatform != TargetPlatform.iOS ||
+              !authenticatedChat))) {
     throw StateError('production_configuration_unavailable');
   }
 
-  if (const bool.fromEnvironment('TIMEFIT_AX_AUTHENTICATED_CHAT')) {
-    if (!kDebugMode || environment != AppEnvironment.dev) {
+  if (authenticatedChat) {
+    if (environment == AppEnvironment.dev && !kDebugMode) {
       throw StateError('authenticated_chat_debug_opt_in_required');
     }
-    unawaited(runAuthenticatedChatApp());
+    unawaited(runAuthenticatedChatApp(environment));
     return;
   }
 
